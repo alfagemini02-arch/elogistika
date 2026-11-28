@@ -1,1 +1,1 @@
-export { handler as default } from '../server/api.ts';
+export { handler as default } from '../server/api.js';

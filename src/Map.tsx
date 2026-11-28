@@ -1,52 +1,105 @@
 import { useEffect, useRef, useState } from 'react';
-import maplibregl, { type GeoJSONSource, type Map as MapInstance } from 'maplibre-gl';
-import 'maplibre-gl/dist/maplibre-gl.css';
 import { LocateFixed, Minus, Plus, Layers, MapPin } from 'lucide-react';
-import type { Listing } from './domain';
+import type { Listing, Point } from './domain';
+
+type YEntity={update?:(props:Record<string,unknown>)=>void};
+type YMapInstance={
+ addChild:(entity:YEntity)=>YMapInstance;
+ removeChild:(entity:YEntity)=>YMapInstance;
+ update:(props:Record<string,unknown>)=>void;
+ zoom:number;
+ destroy?:()=>void;
+};
+type YandexApi={
+ ready:Promise<void>;
+ YMap:new (...args:any[])=>YMapInstance;
+ YMapDefaultSchemeLayer:new (...args:any[])=>YEntity;
+ YMapDefaultFeaturesLayer:new (...args:any[])=>YEntity;
+ YMapMarker:new (...args:any[])=>YEntity;
+ YMapFeature:new (...args:any[])=>YEntity;
+};
+
+let yandexLoader:Promise<YandexApi>|null=null;
+const yandexGlobal=()=> (window as typeof window&{ymaps3?:YandexApi}).ymaps3;
+
+function loadYandexMaps(key:string){
+ if(yandexGlobal())return yandexGlobal()!.ready.then(()=>yandexGlobal()!);
+ if(yandexLoader)return yandexLoader;
+ yandexLoader=new Promise<YandexApi>((resolve,reject)=>{
+  const script=document.createElement('script');
+  script.src=`https://api-maps.yandex.ru/v3/?apikey=${encodeURIComponent(key)}&lang=ru_RU`;
+  script.async=true;
+  script.onload=async()=>{const api=yandexGlobal();if(!api){reject(new Error('Yandex Maps API yuklanmadi.'));return;}try{await api.ready;resolve(api);}catch{reject(new Error('Yandex Maps API ishga tushmadi.'));}};
+  script.onerror=()=>reject(new Error('Yandex Maps API fayli yuklanmadi. API kaliti va domen cheklovini tekshiring.'));
+  document.head.appendChild(script);
+ });
+ return yandexLoader;
+}
+
+function routeBounds(points:Point[]):[Point,Point]{
+ const lng=points.map(p=>p[0]),lat=points.map(p=>p[1]);
+ const minLng=Math.min(...lng),maxLng=Math.max(...lng),minLat=Math.min(...lat),maxLat=Math.max(...lat);
+ const lngPad=Math.max(.08,(maxLng-minLng)*.16),latPad=Math.max(.06,(maxLat-minLat)*.16);
+ return [[minLng-lngPad,minLat-latPad],[maxLng+lngPad,maxLat+latPad]];
+}
 
 export default function LogisticsMap({items,selected,onSelect,dark}:{items:Listing[];selected:Listing|null;onSelect:(item:Listing)=>void;dark:boolean}){
- const root=useRef<HTMLDivElement>(null), map=useRef<MapInstance|null>(null),latest=useRef({items,onSelect});latest.current={items,onSelect};
+ const root=useRef<HTMLDivElement>(null),map=useRef<YMapInstance|null>(null),api=useRef<YandexApi|null>(null);
+ const markers=useRef<YEntity[]>([]),route=useRef<YEntity|null>(null),latest=useRef({onSelect});latest.current={onSelect};
  const [ready,setReady]=useState(false),[message,setMessage]=useState('');
+
  useEffect(()=>{
+  const key=String(import.meta.env.VITE_YANDEX_MAPS_API_KEY||'').trim();
+  if(!key){setMessage('Yandex Maps API kaliti kiritilmagan. Vercel’da VITE_YANDEX_MAPS_API_KEY ni sozlang.');return;}
   if(!root.current)return;
-  let m:MapInstance;
-  try{m=new maplibregl.Map({container:root.current,style:{version:8,sources:{base:{type:'raster',tiles:[import.meta.env.VITE_MAP_TILE_URL||'https://tile.openstreetmap.org/{z}/{x}/{y}.png'],tileSize:256,attribution:import.meta.env.VITE_MAP_ATTRIBUTION||'© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> contributors'}},layers:[{id:'basemap',type:'raster',source:'base',paint:{'raster-saturation':-.6,'raster-contrast':-.12}}]},center:[67.8,40.7],zoom:6.4,minZoom:4,maxZoom:17,attributionControl:{compact:true}});}catch{setMessage('Qurilmada WebGL xaritasi ishlamadi. E’lonlar ro‘yxatidan foydalaning.');return;}
-  map.current=m;
-  m.on('error',()=>setMessage('Xarita qatlami yuklanmadi. Internet yoki xarita provayderini tekshiring. Ro‘yxat ishlashda davom etadi.'));
-  m.on('load',()=>{
-   const empty={type:'FeatureCollection' as const,features:[]};
-   m.addSource('route',{type:'geojson',data:empty});
-   m.addLayer({id:'route-glow',type:'line',source:'route',paint:{'line-color':'#10a36e','line-width':18,'line-opacity':.13},layout:{'line-cap':'round','line-join':'round'}});
-   m.addLayer({id:'route-line',type:'line',source:'route',paint:{'line-color':'#087f51','line-width':4,'line-dasharray':[2,1]},layout:{'line-cap':'round','line-join':'round'}});
-   m.addSource('pins',{type:'geojson',data:empty,cluster:true,clusterMaxZoom:9,clusterRadius:36});
-   m.addLayer({id:'clusters',type:'circle',source:'pins',filter:['has','point_count'],paint:{'circle-color':'#087f51','circle-radius':20,'circle-stroke-width':6,'circle-stroke-color':'#ffffff','circle-opacity':.9}});
-   for(const kind of ['truck','cargo']){
-    const canvas=document.createElement('canvas');canvas.width=64;canvas.height=64;const ctx=canvas.getContext('2d')!;
-    ctx.fillStyle=kind==='truck'?'#087f51':'#ed8b29';ctx.beginPath();ctx.arc(32,30,25,0,Math.PI*2);ctx.fill();ctx.strokeStyle='white';ctx.lineWidth=3;ctx.stroke();
-    ctx.strokeStyle='white';ctx.lineWidth=2.5;ctx.lineJoin='round';
-    if(kind==='truck'){ctx.strokeRect(17,22,20,14);ctx.beginPath();ctx.moveTo(37,26);ctx.lineTo(44,26);ctx.lineTo(49,32);ctx.lineTo(49,36);ctx.lineTo(37,36);ctx.stroke();for(const x of [24,42]){ctx.beginPath();ctx.arc(x,38,3,0,Math.PI*2);ctx.stroke();}}
-    else{ctx.beginPath();ctx.moveTo(21,24);ctx.lineTo(32,18);ctx.lineTo(43,24);ctx.lineTo(43,38);ctx.lineTo(32,44);ctx.lineTo(21,38);ctx.closePath();ctx.moveTo(21,24);ctx.lineTo(32,30);ctx.lineTo(43,24);ctx.moveTo(32,30);ctx.lineTo(32,44);ctx.stroke();}
-    m.addImage(kind,ctx.getImageData(0,0,64,64),{pixelRatio:2});
-   }
-   m.addLayer({id:'pins-icons',type:'symbol',source:'pins',filter:['!', ['has','point_count']],layout:{'icon-image':['get','kind'],'icon-size':1.15,'icon-allow-overlap':true}});
-   m.on('click','pins-icons',e=>{const id=e.features?.[0]?.properties?.id;const item=latest.current.items.find(i=>i.id===id);if(item)latest.current.onSelect(item);});
-   m.on('click','clusters',async e=>{const f=e.features?.[0];if(!f||f.geometry.type!=='Point')return;const zoom=await (m.getSource('pins') as GeoJSONSource).getClusterExpansionZoom(Number(f.properties.cluster_id));m.easeTo({center:f.geometry.coordinates as [number,number],zoom});});
-   for(const layer of ['pins-icons','clusters']){m.on('mouseenter',layer,()=>{m.getCanvas().style.cursor='pointer';});m.on('mouseleave',layer,()=>{m.getCanvas().style.cursor='';});}
-   setReady(true);
-  });
-  return()=>{setReady(false);map.current=null;m.remove();};
+  let active=true;
+  loadYandexMaps(key).then(ymaps=>{
+   if(!active||!root.current)return;
+   api.current=ymaps;
+   const instance=new ymaps.YMap(root.current,{location:{center:[66.8,40.7],zoom:6.2},theme:dark?'dark':'light',zoomRange:{min:4,max:18}},[
+    new ymaps.YMapDefaultSchemeLayer({}),new ymaps.YMapDefaultFeaturesLayer({})
+   ]);
+   map.current=instance;setReady(true);setMessage('');
+  }).catch(error=>{if(active)setMessage((error as Error).message);});
+  return()=>{active=false;setReady(false);markers.current=[];route.current=null;map.current?.destroy?.();map.current=null;api.current=null;if(root.current)root.current.replaceChildren();};
  },[]);
- useEffect(()=>{if(!ready||!map.current)return;const m=map.current;(m.getSource('pins') as GeoJSONSource).setData({type:'FeatureCollection',features:items.map(i=>({type:'Feature',geometry:{type:'Point',coordinates:i.kind==='truck'?i.position:i.pickup},properties:{id:i.id,kind:i.kind}}))});},[items,ready]);
+
  useEffect(()=>{
-  if(!ready||!map.current)return;const m=map.current;
-  (m.getSource('route') as GeoJSONSource).setData({type:'FeatureCollection',features:selected?[{type:'Feature',geometry:{type:'LineString',coordinates:selected.route},properties:{}}]:[]});
-  if(selected){m.setPaintProperty('route-line','line-dasharray',selected.route_kind==='road'?[1,0]:[2,1]);const bounds=new maplibregl.LngLatBounds();selected.route.forEach(p=>bounds.extend(p));const mobile=window.innerWidth<760;m.fitBounds(bounds,{padding:mobile?{top:100,right:36,bottom:310,left:36}:{top:120,right:90,bottom:130,left:440},maxZoom:10,duration:700});}
- },[selected?.id,selected?.route,ready]);
- useEffect(()=>{if(ready&&map.current)map.current.setPaintProperty('basemap','raster-brightness-max',dark ? 0.38 : 1);},[dark,ready]);
- const locate=()=>{if(!navigator.geolocation){setMessage('Bu qurilmada GPS mavjud emas.');return;}navigator.geolocation.getCurrentPosition(p=>{map.current?.flyTo({center:[p.coords.longitude,p.coords.latitude],zoom:12});setMessage('');},()=>setMessage('Joylashuv ruxsati berilmadi yoki GPS topilmadi.'),{timeout:15000,enableHighAccuracy:true});};
- return <div className="map-area"><div ref={root} className="map-canvas" aria-label="O‘zbekiston logistika xaritasi"/>
-  <div className="map-controls"><button aria-label="Xaritani yaqinlashtirish" onClick={()=>map.current?.zoomIn()}><Plus size={20}/></button><button aria-label="Xaritani uzoqlashtirish" onClick={()=>map.current?.zoomOut()}><Minus size={20}/></button><span/><button aria-label="Mening joylashuvim" onClick={locate}><LocateFixed size={20}/></button><button aria-label="O‘zbekistonni ko‘rsatish" onClick={()=>map.current?.flyTo({center:[66.8,40.7],zoom:6})}><Layers size={20}/></button></div>
+  if(!ready||!map.current||!api.current)return;
+  const instance=map.current,ymaps=api.current;
+  for(const marker of markers.current)instance.removeChild(marker);markers.current=[];
+  for(const item of items){
+   const position=item.kind==='truck'?item.position:item.pickup;
+   const button=document.createElement('button');button.type='button';button.className=`yandex-marker ${item.kind}${selected?.id===item.id?' active':''}`;
+   button.setAttribute('aria-label',`${item.kind==='truck'?'Mashina':'Yuk'}: ${item.origin} — ${item.destination}`);
+   button.title=`${item.origin} → ${item.destination}\n${item.title}`;button.textContent=item.kind==='truck'?'🚚':'◆';
+   button.addEventListener('click',event=>{event.stopPropagation();latest.current.onSelect(item);});
+   const marker=new ymaps.YMapMarker({coordinates:position,zIndex:selected?.id===item.id?2200:1800,hideOutsideViewport:true},button);
+   instance.addChild(marker);markers.current.push(marker);
+  }
+ },[items,selected?.id,ready]);
+
+ useEffect(()=>{
+  if(!ready||!map.current||!api.current)return;
+  const instance=map.current,ymaps=api.current;
+  if(route.current){instance.removeChild(route.current);route.current=null;}
+  if(!selected||selected.route.length<2)return;
+  const strokes=selected.route_kind==='road'
+   ?[{color:'rgba(8,127,81,.18)',width:14},{color:'#087f51',width:4}]
+   :[{color:'rgba(8,127,81,.16)',width:12},{color:'#087f51',width:4,dash:[10,8]}];
+  const feature=new ymaps.YMapFeature({id:'selected-route',geometry:{type:'LineString',coordinates:selected.route},style:{stroke:strokes,simplificationRate:0}});
+  route.current=feature;instance.addChild(feature);
+  instance.update({location:{bounds:routeBounds(selected.route),duration:600,easing:'ease-in-out'}});
+ },[selected?.id,selected?.route,selected?.route_kind,ready]);
+
+ useEffect(()=>{if(ready&&map.current)map.current.update({theme:dark?'dark':'light'});},[dark,ready]);
+
+ const changeZoom=(delta:number)=>{const current=map.current;if(!current)return;current.update({location:{zoom:Math.max(4,Math.min(18,current.zoom+delta)),duration:180}});};
+ const locate=()=>{if(!navigator.geolocation){setMessage('Bu qurilmada GPS mavjud emas.');return;}navigator.geolocation.getCurrentPosition(position=>{map.current?.update({location:{center:[position.coords.longitude,position.coords.latitude],zoom:12,duration:500,easing:'ease-in-out'}});setMessage('');},()=>setMessage('Joylashuv ruxsati berilmadi yoki GPS topilmadi.'),{timeout:15000,enableHighAccuracy:true});};
+
+ return <div className="map-area"><div ref={root} className="map-canvas" aria-label="Yandex xaritasidagi O‘zbekiston logistika e’lonlari"/>
+  <div className="map-controls"><button aria-label="Xaritani yaqinlashtirish" onClick={()=>changeZoom(1)}><Plus size={20}/></button><button aria-label="Xaritani uzoqlashtirish" onClick={()=>changeZoom(-1)}><Minus size={20}/></button><span/><button aria-label="Mening joylashuvim" onClick={locate}><LocateFixed size={20}/></button><button aria-label="O‘zbekistonni ko‘rsatish" onClick={()=>map.current?.update({location:{center:[66.8,40.7],zoom:6.2,duration:500}})}><Layers size={20}/></button></div>
   {message&&<div className="map-warning" role="status"><MapPin size={16}/><span>{message}</span><button aria-label="Xabarni yopish" onClick={()=>setMessage('')}>×</button></div>}
-  <div className="map-legend"><span><i className="dot green"/>Mashina</span><span><i className="dot orange"/>Yuk</span><span className="route-legend">- - Marshrut</span></div>
+  <div className="map-legend"><span><i className="dot green"/>Mashina</span><span><i className="dot orange"/>Yuk</span><span className="route-legend">- - Yo‘nalish</span></div>
  </div>;
 }

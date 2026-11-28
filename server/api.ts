@@ -1,9 +1,9 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { neon } from '@neondatabase/serverless';
 import { z } from 'zod';
-import { listingSchema, profileSchema, pointSchema, distance, matchCargo, type Listing, type Point, type User } from '../src/domain.ts';
-import { demoListings } from '../src/demo.ts';
-import { digest, hashPassword, verifyPassword, newSession, validateTelegram } from './auth.ts';
+import { listingSchema, profileSchema, pointSchema, distance, matchCargo, type Listing, type Point, type User } from '../src/domain.js';
+import { demoListings } from '../src/demo.js';
+import { digest, hashPassword, verifyPassword, newSession, validateTelegram } from './auth.js';
 
 class HttpError extends Error { constructor(public status:number,message:string){super(message);} }
 const fail=(status:number,message:string):never=>{throw new HttpError(status,message);};
@@ -16,7 +16,7 @@ function publicUser(u:Record<string,unknown>):User {return {id:String(u.id),name
 async function actor(req:IncomingMessage,sql:DB){const token=req.headers.authorization?.replace(/^Bearer /,'');if(!token||token.length>200)fail(401,'Davom etish uchun hisobingizga kiring.');const rows=await sql`SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=${digest(token!)} AND s.expires_at>now() AND NOT u.suspended`;if(!rows.length)fail(401,'Sessiya tugagan. Qaytadan kiring.');return publicUser(rows[0]);}
 async function limit(sql:DB,key:string,max=60,seconds=60){const rows=await sql`INSERT INTO rate_limits(key,hits,reset_at) VALUES(${key},1,now()+${seconds}*interval '1 second') ON CONFLICT(key) DO UPDATE SET hits=CASE WHEN rate_limits.reset_at<now() THEN 1 ELSE rate_limits.hits+1 END, reset_at=CASE WHEN rate_limits.reset_at<now() THEN now()+${seconds}*interval '1 second' ELSE rate_limits.reset_at END RETURNING hits`;if(rows[0].hits>max)fail(429,'Juda ko‘p urinish. Birozdan so‘ng qayta urinib ko‘ring.');}
 async function readBody(req:IncomingMessage & {body?:unknown}) {if(req.body!==undefined){const raw=typeof req.body==='string'?req.body:JSON.stringify(req.body);if(Buffer.byteLength(raw)>32768)fail(413,'So‘rov hajmi juda katta.');return typeof req.body==='string'?JSON.parse(raw):req.body;}let size=0;const parts:Buffer[]=[];for await(const chunk of req){const b=Buffer.from(chunk);size+=b.length;if(size>32768)fail(413,'So‘rov hajmi juda katta.');parts.push(b);}return JSON.parse(Buffer.concat(parts).toString()||'{}');}
-async function road(pickup:Point,dropoff:Point){const fallback={route:[pickup,dropoff],route_kind:'approximate',distance_km:Math.round(distance(pickup,dropoff))};if(!process.env.ROUTING_URL)return fallback;try{const base=process.env.ROUTING_URL.replace(/\/$/,'');const r=await fetch(`${base}/route/v1/driving/${pickup.join(',')};${dropoff.join(',')}?overview=full&geometries=geojson`,{signal:AbortSignal.timeout(6000)});if(!r.ok)return fallback;const data=await r.json();const route=data.routes?.[0];if(data.code!=='Ok'||!route?.geometry?.coordinates||route.geometry.coordinates.length>12000)return fallback;return {route:route.geometry.coordinates,route_kind:'road',distance_km:Math.round(route.distance/1000)};}catch{return fallback;}}
+async function road(pickup:Point,dropoff:Point){return {route:[pickup,dropoff],route_kind:'approximate' as const,distance_km:Math.round(distance(pickup,dropoff))};}
 async function session(sql:DB,user:Record<string,unknown>){if(user.suspended)fail(403,'Hisob vaqtincha cheklangan.');const s=newSession();await sql`INSERT INTO sessions(token_hash,user_id) VALUES(${s.hash},${user.id})`;return {user:publicUser(user),token:s.token};}
 async function telegramSend(chatId:number,text:string,markup?:unknown){if(!process.env.TELEGRAM_BOT_TOKEN)return;const res=await fetch(`https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/sendMessage`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({chat_id:chatId,text,reply_markup:markup}),signal:AbortSignal.timeout(5000)});if(!res.ok)throw new Error('Telegram yuborish xatosi');}
 async function webhook(req:IncomingMessage,sql:DB,body:any){
@@ -34,7 +34,7 @@ export async function handler(req:IncomingMessage & {body?:unknown},res:ServerRe
  const reply=(data:unknown,status=200)=>{res.statusCode=status;res.end(JSON.stringify(data));};
  try {
   if(!['GET','POST','PATCH','DELETE'].includes(method))fail(405,'Usul qo‘llanmaydi.');
-  if(action==='config'&&method==='GET')return reply({demo:!process.env.DATABASE_URL,telegram:!!process.env.TELEGRAM_BOT_TOKEN,routing:!!process.env.ROUTING_URL});
+  if(action==='config'&&method==='GET')return reply({demo:!process.env.DATABASE_URL,telegram:!!process.env.TELEGRAM_BOT_TOKEN,routing:false});
   if(action==='listings'&&method==='GET'&&!process.env.DATABASE_URL)return reply({items:demoListings,demo:true,hasMore:false});
   const sql=database();
   if(action==='health'&&method==='GET'){await sql`SELECT 1`;return reply({ok:true});}
@@ -86,7 +86,7 @@ export async function handler(req:IncomingMessage & {body?:unknown},res:ServerRe
    if(b.kind==='truck'&&user.role==='shipper'||b.kind==='cargo'&&user.role==='driver')fail(403,'Profil rolini moslang: yuk egasi yuk, haydovchi transport, dispetcher ikkalasini joylaydi.');
    const existing=await sql`SELECT * FROM listings WHERE id=${b.id}`;if(existing.length){if(existing[0].owner_id!==user.id)fail(409,'E’lon identifikatori band.');return reply({item:listing(existing[0])});}
    const when=new Date(b.departure).getTime();if(when<Date.now()-3600000||when>Date.now()+30*86400000)fail(400,'Jo‘nash vaqti hozirdan keyingi 30 kun ichida bo‘lsin.');
-   const r=await road(b.pickup,b.dropoff);const expiry=new Date(when+48*3600000).toISOString();
+    const r=await road(b.pickup,b.dropoff);const expiry=new Date(when+48*3600000).toISOString();
    const rows=await sql`INSERT INTO listings(id,owner_id,kind,title,origin,destination,pickup,dropoff,position,route,route_kind,distance_km,weight,volume,length,free_weight,free_volume,free_length,body,vehicle,payment,payment_term,price,departure,expires_at,dogruz,urgent,description,plate,loading,temp_min,temp_max) VALUES(${b.id},${user.id},${b.kind},${b.title},${b.origin},${b.destination},${JSON.stringify(b.pickup)}::jsonb,${JSON.stringify(b.dropoff)}::jsonb,${JSON.stringify(b.pickup)}::jsonb,${JSON.stringify(r.route)}::jsonb,${r.route_kind},${r.distance_km},${b.weight},${b.volume},${b.length},${b.weight},${b.volume},${b.length},${b.body},${b.vehicle},${b.payment},${b.payment_term},${b.price},${b.departure},${expiry},${b.dogruz},${b.urgent},${b.description},${b.plate},${b.loading},${b.temp_min},${b.temp_max}) ON CONFLICT(id) DO NOTHING RETURNING *`;
    if(!rows.length)fail(409,'E’lon allaqachon yozilgan. Ro‘yxatni yangilang.');return reply({item:listing(rows[0])},201);
   }

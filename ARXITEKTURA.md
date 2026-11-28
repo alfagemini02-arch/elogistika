@@ -2,7 +2,7 @@
 
 ## Tanlangan tuzilma
 
-Frontend: React + TypeScript + Vite. Xarita: MapLibre GL JS va sozlanadigan raster XYZ provayder. Backend: bitta Vercel Node Function, `api/handler.ts` orqali `server/api.ts`ga kiradi. Baza: Neon PostgreSQL, PostGIS va SQL funksiyalar. Brauzer oflayn navbati: Dexie/IndexedDB.
+Frontend: React + TypeScript + Vite. Xarita: Yandex Maps JavaScript API 3.0; marker, yo‘nalish va masofa mantiqi ilovaning o‘zida. Backend: bitta Vercel Node Function, `api/handler.ts` orqali `server/api.ts`ga kiradi. Baza: Neon PostgreSQL, PostGIS va SQL funksiyalar. Brauzer oflayn navbati: Dexie/IndexedDB.
 
 Hujjatlardagi Fastify/Redis/WebSocket monorepozitoriysi foydalanuvchining sodda papka va Vercel talabi sababli ko‘chirilmagan. Mavjud tanlov doimiy processga tayanmaydi: ekrandagi ro‘yxat har 30 soniyada so‘raladi; yashirin sahifada so‘rovlar kamaytiriladi. Bu millisekundli realtime emas. Vercel imkoniyatlari o‘zgarishi mumkin; polling tanlovi uzoq yashovchi ulanish va qo‘shimcha infratuzilmani talab qilmaslik uchun qilingan.
 

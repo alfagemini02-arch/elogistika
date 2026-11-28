@@ -142,11 +142,9 @@ Keyin **Deployments → oxirgi deploy → Redeploy**ni bosing. Environment Varia
 | `TELEGRAM_BOT_TOKEN` | Telegram uchun | BotFather bergan token, faqat backendda |
 | `TELEGRAM_WEBHOOK_SECRET` | Telegram uchun | O‘zingiz yaratgan 32–256 belgili tasodifiy maxfiy matn; faqat harf, raqam, `_`, `-` |
 | `VITE_TELEGRAM_BOT_USERNAME` | Telegram uchun | Botning `@`siz username’i, masalan `yolyuk_bot` |
-| `ROUTING_URL` | Ixtiyoriy | OSRM’ga mos routing xizmatining asosiy HTTPS URL’i; oxirida `/`siz |
-| `VITE_MAP_TILE_URL` | Ixtiyoriy | Raster XYZ tayl shabloni; standart OSM ishlatiladi |
-| `VITE_MAP_ATTRIBUTION` | Ixtiyoriy | Xarita provayderi talab qilgan mualliflik matni |
+| `VITE_YANDEX_MAPS_API_KEY` | Xarita uchun shart | Yandex Maps JavaScript API 3.0 kaliti; HTTP Referer bilan production domenga cheklang |
 
-**`VITE_` bilan boshlangan qiymatlar brauzerga ochiq yuboriladi.** `DATABASE_URL`, bot tokeni yoki webhook secret nomiga hech qachon `VITE_` qo‘shmang. `VITE_MAP_TILE_URL` uchun kalit bo‘lsa, faqat brauzerda ishlatishga mo‘ljallangan, domen bilan cheklangan provayder kaliti bo‘lsin.
+**`VITE_` bilan boshlangan qiymatlar brauzerga ochiq yuboriladi.** `DATABASE_URL`, bot tokeni yoki webhook secret nomiga hech qachon `VITE_` qo‘shmang. Yandex JavaScript API kaliti brauzerda ishlashi uchun ochiq bo‘ladi, shu sabab uni Yandex kabinetida HTTP Referer bo‘yicha faqat production domeningizga cheklang.
 
 ## 5. Birinchi hisob va administrator
 
@@ -238,21 +236,13 @@ GPS ruxsati bo‘lmasa, joylashuv yangilanmaydi. Ilova yopilganda brauzer GPS’
 - Yetkazishni yuk egasi tasdiqlaydi. Ungacha sig‘im band turadi.
 - Marshrut va kelish vaqti bo‘yicha yakuniy kelishuvni tomonlar qiladi. Taklif jo‘natish uchun bir xil shahar nomlari majburiy emas.
 
-## 8. Xarita va real yo‘l marshruti
+## 8. Yandex xaritasi va ilova yo‘nalishi
 
-Standart xarita MapLibre ichida OpenStreetMap raster tayllarini ko‘rsatadi. Markerlar GPU qatlamlari orqali chiziladi, yaqin markerlar klasterlanadi. Klaster ustiga bosish xaritani yaqinlashtiradi.
+Xarita Yandex Maps JavaScript API 3.0 orqali ko‘rsatiladi. E’lon markerlari, tanlangan yo‘nalish chizig‘i, xaritani mos joyga yaqinlashtirish, tungi rejim va GPS tugmasini Yo‘lYuk frontendining o‘zi boshqaradi.
 
-**Routing alohida xizmat.** `ROUTING_URL` sozlanmasa yoki xizmat javob bermasa, boshlanish va tugash nuqtasi orasida punktir, taxminiy chiziq chiziladi. Bu holat interfeysda yoziladi. Yo‘l masofasi yoki ETA sifatida yashirincha ko‘rsatilmaydi.
+Faqat **JavaScript API** mahsuloti kerak. Route Details, Geocoder, Tiles yoki boshqa Yandex mahsulotlari bu versiyada ishlatilmaydi. Boshlanish va tugash orasidagi masofa ilovada koordinatalardan hisoblanadi; chiziq taxminiy bo‘lib, avtomobil yo‘li yoki ETA deb ko‘rsatilmaydi.
 
-Aniq avtomobil yo‘li uchun OSRM API’ga mos provayder sozlang. Backend quyidagi endpointni chaqiradi:
-
-```text
-{ROUTING_URL}/route/v1/driving/lng1,lat1;lng2,lat2?overview=full&geometries=geojson
-```
-
-Provayderning avtomobil profili fura uchun balandlik, og‘irlik, Qamchiq cheklovlari va yo‘lning yuk mashinasiga yaroqliligini avtomatik kafolatlamaydi. Maxsus truck-routing bu versiyaga kiritilmagan. `ROUTING_URL` yangilangani eski e’lonlar marshrutini qayta hisoblamaydi; yangi e’lonlar yangi sozlamadan foydalanadi.
-
-OSM ommaviy tayllari boshlang‘ich ko‘rish uchun ishlatiladi. Katta yuklama uchun o‘z xarita provayderingiz va uning tarifini tanlang. `VITE_MAP_TILE_URL` **raster XYZ** URL bo‘lishi kerak; vektor style JSON yoki `.pmtiles` manzilini unga qo‘yib bo‘lmaydi. Ko‘rinadigan attribution saqlansin.
+Yandex kabinetidagi kalitning HTTP Referer chekloviga `elogistika.vercel.app` ni kiriting. Protokol, port yoki yo‘l qo‘shmang. Kalit faollashishi va cheklovlar yangilanishi 15 daqiqagacha vaqt olishi mumkin.
 
 ## 9. Oflayn rejim
 
