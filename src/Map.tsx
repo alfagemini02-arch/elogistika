@@ -14,7 +14,7 @@ export default function LogisticsMap({items,selected,onSelect,dark}:{items:Listi
   map.current=m;
   m.on('error',()=>setMessage('Xarita qatlami yuklanmadi. Internet yoki xarita provayderini tekshiring. Ro‘yxat ishlashda davom etadi.'));
   m.on('load',()=>{
-   const empty:GeoJSON.FeatureCollection={type:'FeatureCollection',features:[]};
+   const empty={type:'FeatureCollection' as const,features:[]};
    m.addSource('route',{type:'geojson',data:empty});
    m.addLayer({id:'route-glow',type:'line',source:'route',paint:{'line-color':'#10a36e','line-width':18,'line-opacity':.13},layout:{'line-cap':'round','line-join':'round'}});
    m.addLayer({id:'route-line',type:'line',source:'route',paint:{'line-color':'#087f51','line-width':4,'line-dasharray':[2,1]},layout:{'line-cap':'round','line-join':'round'}});

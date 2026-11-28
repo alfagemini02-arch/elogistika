@@ -8,7 +8,7 @@ import { digest, hashPassword, verifyPassword, newSession, validateTelegram } fr
 class HttpError extends Error { constructor(public status:number,message:string){super(message);} }
 const fail=(status:number,message:string):never=>{throw new HttpError(status,message);};
 const database=()=>process.env.DATABASE_URL?neon(process.env.DATABASE_URL):fail(503,'Neon bazasi hali ulanmagan. README bo‘yicha DATABASE_URL ni sozlang.');
-type DB=ReturnType<typeof neon>;
+type DB=ReturnType<typeof database>;
 const uid=(v:unknown)=>z.uuid().parse(v);
 const numberFields=['weight','volume','length','free_weight','free_volume','free_length','price','distance_km','rating'];
 function listing(row:Record<string,unknown>):Listing {const copy={...row}; delete copy.pickup_geom;delete copy.dropoff_geom;delete copy.route_geom;for(const key of numberFields)if(copy[key]!=null)copy[key]=Number(copy[key]);return copy as unknown as Listing;}
