@@ -47,6 +47,23 @@ Ichma-ich papkalar yo‘q. Bitta frontend, bitta serverless API, bitta Neon baza
 
 ## 2. Neon bazasini yarating
 
+### Avtomatik usul
+
+Repository ichida `.github/workflows/neon-database.yml` mavjud. U har bir `main` pushida GitHub serverida ishlaydi: `elogistika` nomli Neon projectni topadi yoki yaratadi va bajarilmagan SQL migratsiyalarni qo‘llaydi.
+
+1. [Neon Console](https://console.neon.tech/)da hisob oching.
+2. Neon’da **Settings → API Keys → Create new API key** orqali `YoLYuk GitHub` nomli API key yarating va darhol nusxalang.
+3. GitHub’dagi `alfagemini02-arch/elogistika` repository’ni oching.
+4. **Settings → Secrets and variables → Actions → New repository secret**ni bosing.
+5. Name: `NEON_API_KEY`; Secret: Neon’dan olingan key. **Add secret**ni bosing.
+6. `GITHUB_YUKLASH.cmd`ni yana bir marta bosing. Yangi workflow GitHub’ga tushgach, **Actions → Neon database** avtomatik ishga tushadi.
+
+Keyingi oddiy kod yangilanishlarida workflow ishlaydi, ammo yangi SQL bo‘lmasa bazani o‘zgartirmaydi. Baza strukturasi o‘zgarsa `migrations` papkasiga `002_masalan.sql`, keyin `003_masalan.sql` tartibida yangi migratsiya qo‘shiladi. Production’da bajarilgan eski SQL faylni tahrirlash taqiqlanadi; checksum mos kelmasa workflow xavfsizlik uchun xato bilan to‘xtaydi.
+
+Neon API key’ni `.env`, GitHub kodi yoki chatga yozmang. Uni faqat GitHub Actions Secret’da saqlang. Avtomatika `DATABASE_URL`ni GitHub logiga chiqarmaydi. Neon project yaratilgach, Vercel uchun connection string’ni Neon Console → Connect orqali bir marta olib, Vercel’dagi `DATABASE_URL`ga qo‘shish kerak.
+
+### Qo‘lda usul
+
 1. [Neon konsoli](https://console.neon.tech/)ga kiring va yangi project yarating.
 2. PostgreSQL bazasini tanlang. Vercel funksiyangizga yaqin hudud tanlash kechikishni kamaytiradi.
 3. Neon ichidagi **SQL Editor**ni oching.
