@@ -40,8 +40,7 @@ export async function handler(req:IncomingMessage & {body?:unknown},res:ServerRe
   if(action==='health'&&method==='GET'){await sql`SELECT 1`;return reply({ok:true});}
   if(action==='telegram-webhook'&&method==='POST')return reply(await webhook(req,sql,await readBody(req)));
   if(method!=='GET'){
-   const origin=req.headers.origin;const expected=process.env.APP_URL;
-   if(!expected)fail(503,'APP_URL sozlanmagan.');
+   const origin=req.headers.origin;const expected=process.env.APP_URL??fail(503,'APP_URL sozlanmagan.');
    if(origin!==new URL(expected).origin)fail(403,'So‘rov manbasi ruxsat etilmagan.');
    if(!req.headers['content-type']?.startsWith('application/json'))fail(415,'JSON talab qilinadi.');
   }
