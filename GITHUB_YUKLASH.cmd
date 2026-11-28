@@ -318,6 +318,7 @@ try {
     if ($ChangedFiles.Count -eq 0 -and $DeletedPaths.Count -eq 0) {
         Write-Host ''
         Write-Host 'GitHub repository allaqachon yangilangan. O''zgarish topilmadi.' -ForegroundColor Green
+        Write-Host "GitHub main commit: $($CurrentCommitSha.Substring(0, 7))" -ForegroundColor Yellow
         Write-Host "Repository: $RepositoryUrl" -ForegroundColor Cyan
         Read-Host 'Oynani yopish uchun Enter bosing' | Out-Null
         return
@@ -373,9 +374,11 @@ try {
     Write-Host ''
     Write-Host 'TAYYOR!' -ForegroundColor Green
     Write-Host "$($ChangedFiles.Count) ta yangi/o'zgargan fayl yuborildi, $($DeletedPaths.Count) ta o'chirilgan fayl yangilandi."
+    Write-Host "Yangi GitHub commit: $(([string]$NewCommit.sha).Substring(0, 7))" -ForegroundColor Yellow
     Write-Host "Repository: $RepositoryUrl" -ForegroundColor Cyan
     Write-Host ''
     Write-Host 'Vercel shu repository''ga ulangan bo''lsa, yangi commit avtomatik deploy boshlaydi.' -ForegroundColor DarkGray
+    Write-Host 'Vercel build logidagi Commit raqami yuqoridagi yangi GitHub commit bilan bir xil bo''lishi shart.' -ForegroundColor DarkGray
     Read-Host 'Oynani yopish uchun Enter bosing' | Out-Null
 }
 finally {
