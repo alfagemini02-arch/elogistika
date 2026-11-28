@@ -6,7 +6,7 @@ export const payments = { cash: 'Naqd', card: 'Karta (P2P)', bank_vat: 'O‘tkaz
 export const states: Record<string,string> = { active: 'Faol', closed: 'Yopilgan', booked: 'Band', pending: 'Javob kutilmoqda', accepted: 'Tasdiqlangan', loaded: 'Yo‘lda', delivered: 'Yetkazildi', cancelled: 'Bekor qilingan' };
 export type Point = [number, number];
 export const cities: Record<string, Point> = { Toshkent: [69.2401,41.2995], Samarqand: [66.9597,39.6542], Buxoro: [64.4286,39.7681], Jizzax: [67.8422,40.1158], Guliston: [68.7842,40.4897], 'Qo‘qon': [70.9428,40.5286], 'Farg‘ona': [71.7864,40.3864], Andijon: [72.3442,40.7821], Namangan: [71.6726,40.9983], Navoiy: [65.3792,40.1039], Qarshi: [65.7887,38.8606], Termiz: [67.2783,37.2242], Urganch: [60.6312,41.5506], Nukus: [59.6103,42.4619], Angren: [70.1436,41.0167] };
-export type User = { id: string; name: string; role: keyof typeof roles; phone: string; verified: boolean; admin: boolean; telegram_id?: string; email?: string; tracking_trip?: string | null };
+export type User = { id: string; name: string; role: keyof typeof roles; phone: string; phone_verified: boolean; onboarding_complete: boolean; has_password: boolean; verified: boolean; admin: boolean; telegram_id?: string; telegram_username?: string; tracking_trip?: string | null };
 export type Listing = {
   id: string; owner_id: string; kind: 'cargo' | 'truck'; title: string; origin: string; destination: string;
   pickup: Point; dropoff: Point; position: Point; route: Point[]; route_kind: 'road' | 'approximate'; distance_km: number;
@@ -33,7 +33,7 @@ export const listingSchema = z.object({
   if (v.body==='ref' && (v.temp_min==null || v.temp_max==null)) ctx.addIssue({code:'custom',message:'Sovutkich uchun harorat oralig‘ini kiriting.'});
 });
 export type ListingInput = z.infer<typeof listingSchema>;
-export const profileSchema = z.object({name:z.string().trim().min(2).max(80),phone:z.string().regex(/^\+998\d{9}$/, 'Telefon +998901234567 shaklida bo‘lsin.'),role:z.enum(['driver','shipper','dispatcher'])});
+export const profileSchema = z.object({name:z.string().trim().min(2).max(80),role:z.enum(['driver','shipper','dispatcher'])});
 export function distance(a:Point,b:Point) { const rad=Math.PI/180; const x=(b[1]-a[1])*rad,y=(b[0]-a[0])*rad; const h=Math.sin(x/2)**2+Math.cos(a[1]*rad)*Math.cos(b[1]*rad)*Math.sin(y/2)**2; return 6371*2*Math.asin(Math.min(1,Math.sqrt(h))); }
 export function project(p:Point,route:Point[]) {
   let total=0,best=Infinity,along=0; const lengths=route.slice(1).map((b,i)=>distance(route[i],b)); const full=lengths.reduce((a,b)=>a+b,0);

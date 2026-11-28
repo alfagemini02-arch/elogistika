@@ -12,12 +12,9 @@ Yuk egalari, haydovchilar va dispetcherlar uchun xarita asosidagi veb-ilova va T
 E-Logistika/
 ├── api/
 │   └── handler.ts       Vercel serverless kirish nuqtasi
-├── server/
-│   ├── api.ts           Barcha backend amallari
-│   └── auth.ts          Parol, sessiya va Telegram imzo tekshiruvi
 ├── src/
 │   ├── App.tsx          Xarita ekrani, qidiruv, filtrlar, tafsilotlar
-│   ├── Map.tsx          MapLibre xaritasi va markerlar
+│   ├── Map.tsx          Yandex xaritasi, markerlar va avtomobil marshruti
 │   ├── Forms.tsx        Kirish, profil, e’lon va taklif shakllari
 │   ├── Dashboard.tsx    Reyslar, oflayn navbat va administrator
 │   ├── client.ts        API, IndexedDB va oflayn sinxronizatsiya
@@ -30,7 +27,10 @@ E-Logistika/
 │   ├── manifest.webmanifest
 │   └── sw.js            Ilova fayllarining oflayn keshi
 ├── scripts/
-│   └── dev.ts           Ixtiyoriy lokal ishlab chiqish serveri
+│   ├── dev.ts           Ixtiyoriy lokal ishlab chiqish serveri
+│   └── neon-deploy.mjs  Neon project va migratsiyalar avtomatikasi
+├── migrations/
+│   └── 002_telegram_phone_auth.sql  Telefon/Telegram autentifikatsiyasi
 ├── schema.sql           Neon jadvallari, indekslar va tranzaksiyalar
 ├── README.md            Ushbu qo‘llanma
 ├── ARXITEKTURA.md        Ishlash prinsiplari va haqiqiy cheklovlar
@@ -68,8 +68,9 @@ Neon API key’ni `.env`, GitHub kodi yoki chatga yozmang. Uni faqat GitHub Acti
 2. PostgreSQL bazasini tanlang. Vercel funksiyangizga yaqin hudud tanlash kechikishni kamaytiradi.
 3. Neon ichidagi **SQL Editor**ni oching.
 4. Shu papkadagi **schema.sql** faylini oddiy matn muharririda oching. Ichidagi kodni **to‘liq** SQL Editor’ga nusxalang va ishga tushiring.
-5. Fayl jadvallar, band qilish funksiyalari, PostGIS kengaytmasi va geografik indekslarni yaratadi. Namuna e’lonlar bazaga qo‘shilmaydi.
-6. Neon’dagi **Connect** oynasidan PostgreSQL connection string’ni oling. Pooling yoqilgan ulanishni tanlashingiz mumkin. Berilgan `sslmode=require` va boshqa parametrlarni olib tashlamang.
+5. Keyin **migrations/002_telegram_phone_auth.sql** faylini ochib, uni ham to‘liq bajaring. Bu qadam telefon tasdig‘i, bot holati va takroriy webhook himoyasi uchun majburiy.
+6. Fayllar jadvallar, band qilish funksiyalari, PostGIS kengaytmasi va geografik indekslarni yaratadi. Namuna e’lonlar bazaga qo‘shilmaydi.
+7. Neon’dagi **Connect** oynasidan PostgreSQL connection string’ni oling. Pooling yoqilgan ulanishni tanlashingiz mumkin. Berilgan `sslmode=require` va boshqa parametrlarni olib tashlamang.
 
 Connection string taxminan quyidagicha ko‘rinadi:
 
@@ -85,7 +86,7 @@ Bu faqat format namunasi. Neon bergan haqiqiy qiymatni keyin Vercel’dagi `DATA
 
 1. [GitHub](https://github.com/)da yangi repository yarating. Masalan: `yolyuk`.
 2. Repository ichida **Add file → Upload files**ni oching.
-3. `E-Logistika` papkasining **ichidagi** kod fayllari va `api`, `server`, `src`, `public`, `scripts` papkalarini yuklang. `E-Logistika`ni qo‘shimcha tashqi papka sifatida yuklamang.
+3. `E-Logistika` papkasining **ichidagi** kod fayllari va `api`, `src`, `public`, `scripts`, `migrations` papkalarini yuklang. `E-Logistika`ni qo‘shimcha tashqi papka sifatida yuklamang.
 4. Repository bosh sahifasida `package.json`, `vercel.json`, `index.html` ko‘rinishi kerak.
 5. Nuqta bilan boshlanuvchi `.gitignore` va `.env.example` fayllarini ham kiriting. Brauzer ularni tashlab ketsa, **Add file → Create new file** bilan nomini yozib, tarkibini nusxalang.
 6. **Commit changes**ni bosing.
@@ -141,22 +142,24 @@ Keyin **Deployments → oxirgi deploy → Redeploy**ni bosing. Environment Varia
 | `APP_URL` | Kirish va yozish uchun shart | Saytning aniq HTTPS manzili |
 | `TELEGRAM_BOT_TOKEN` | Telegram uchun | BotFather bergan token, faqat backendda |
 | `TELEGRAM_WEBHOOK_SECRET` | Telegram uchun | O‘zingiz yaratgan 32–256 belgili tasodifiy maxfiy matn; faqat harf, raqam, `_`, `-` |
+| `TELEGRAM_BOT_USERNAME` | Telegram uchun shart | Backend deep-link yaratishi uchun botning `@`siz username’i |
 | `VITE_TELEGRAM_BOT_USERNAME` | Telegram uchun | Botning `@`siz username’i, masalan `yolyuk_bot` |
 | `VITE_YANDEX_MAPS_API_KEY` | Xarita uchun shart | Yandex Maps JavaScript API 3.0 kaliti; HTTP Referer bilan production domenga cheklang |
+| `VITE_YANDEX_ROUTER_API_KEY` | Yo‘l bo‘ylab marshrut uchun | Yandex “API Получения деталей маршрута” kaliti |
 
 **`VITE_` bilan boshlangan qiymatlar brauzerga ochiq yuboriladi.** `DATABASE_URL`, bot tokeni yoki webhook secret nomiga hech qachon `VITE_` qo‘shmang. Yandex JavaScript API kaliti brauzerda ishlashi uchun ochiq bo‘ladi, shu sabab uni Yandex kabinetida HTTP Referer bo‘yicha faqat production domeningizga cheklang.
 
 ## 5. Birinchi hisob va administrator
 
 1. Saytni production domenida oching.
-2. **Profil → Ro‘yxatdan o‘tish** orqali o‘z email va parolingiz bilan hisob yarating.
-3. Ism, telefon va rolingizni saqlang. Telefon formati: `+998901234567`.
-4. Neon SQL Editor’da quyidagini bajaring. Emailni o‘zingizniki bilan almashtiring:
+2. **Profil → Ro‘yxatdan o‘tish** orqali ism, `+998` telefon va kamida 8 belgili parol kiriting.
+3. Ochilgan Telegram botda o‘z kontaktingizni yuboring. Bot bergan 6 xonali kodni saytga kiriting, keyin profil sahifasida rolingizni tanlab saqlang.
+4. Neon SQL Editor’da quyidagini bajaring. Telefonni o‘zingizniki bilan almashtiring:
 
 ```sql
 UPDATE users
 SET admin = true
-WHERE email = 'sizning-emailingiz@example.com';
+WHERE phone = '+998901234567';
 ```
 
 5. Saytni qayta oching yoki hisobdan chiqib qayta kiring. Kompyuterda chap menyuda **Boshqaruv**, telefonda **Profil** menyusi ichida **Administrator** chiqadi.
@@ -177,16 +180,25 @@ Administrator panelidan foydalanuvchini tasdiqlash, bloklash, shikoyatni ko‘ri
 
 1. Telegram’dagi rasmiy [@BotFather](https://t.me/BotFather)ni oching.
 2. `/newbot` orqali bot yarating va tokenni oling.
-3. Vercel Environment Variables’ga `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `VITE_TELEGRAM_BOT_USERNAME`ni kiriting. `APP_URL` production HTTPS domen bo‘lsin.
+3. Vercel Environment Variables’ga `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_BOT_USERNAME` va `VITE_TELEGRAM_BOT_USERNAME`ni kiriting. Ikkala username bir xil va `@`siz bo‘lsin. `APP_URL` production HTTPS domen bo‘lsin.
 4. Vercel’da **Redeploy** qiling.
 5. Saytda o‘z administrator hisobingizga kiring.
-6. **Boshqaruv → Telegram botni ulash** tugmasini bosing. Backend Telegram’ga webhook, `/start` buyrug‘i va Mini App menyusini sozlaydi. Token brauzerga chiqarilmaydi.
+6. **Boshqaruv → Telegram botni ulash** tugmasini bosing. Backend webhook, Mini App menyusi, `/start`, `/app`, `/profile`, `/listings`, `/help` buyruqlari va bot tavsifini sozlaydi. Token brauzerga chiqarilmaydi.
 7. BotFather’da `/mybots` orqali botning **Main Mini App** manzilini ham shu production domeniga sozlashingiz mumkin.
-8. Bot chatini oching, `/start` yuboring va **Yo‘lYukni ochish** tugmasini bosing.
+8. Bot chatini ochib `/start` yuboring. Bot so‘ragan tugma orqali telefoningizni ulashing, ism-familiyangizni yozing va interaktiv tugmadan rolingizni tanlang. Keyin bosh menyu ochiladi.
 
 Vercel Deployment Protection botning webhook so‘rovlarini to‘smasligi kerak. Telegram ulanadigan production sayt tashqi so‘rovlar uchun ochiq bo‘lsin. Preview domenini webhook uchun ishlatmang.
 
-Telegram orqali kirish alohida hisob yaratadi. Email hisobi bilan Telegram hisobini avtomatik birlashtirish yo‘q. Bitta ish jarayoni davomida qaysi hisobdan foydalanayotganingizni tekshiring.
+Mini App bot ichidan ochilsa Telegram `initData` serverda tekshiriladi va Telegram profili avtomatik aniqlanadi. Telefon faqat Telegram’ning **kontaktni ulash** tugmasi orqali tasdiqlanadi; oddiy matn ko‘rinishida yuborilgan raqam qabul qilinmaydi. Bir telefon yoki Telegram allaqachon boshqa profilga ulangan bo‘lsa, xavfsizlik uchun avtomatik birlashtirilmaydi.
+
+### Yandex xarita va yo‘l bo‘ylab marshrut
+
+1. Yandex Developer kabinetida **JavaScript API**ni yoqing va uning kalitini `VITE_YANDEX_MAPS_API_KEY`ga yozing.
+2. Alohida **API Получения деталей маршрута** mahsulotini yoqing. Uning kalitini `VITE_YANDEX_ROUTER_API_KEY`ga yozing.
+3. JavaScript API kalitining HTTP Referer chekloviga `elogistika.vercel.app` kabi aniq production domenni kiriting.
+4. Vercel’da ikkala o‘zgaruvchini Production muhitiga saqlang va yangi deploy qiling.
+
+Oddiy Yandex xarita davlat chegaralarini ko‘rsatadi; O‘zbekiston chegarasi ilovada yashil rang bilan alohida ajratilgan. Router kaliti ishlasa tanlangan e’lon chizig‘i avtomobil yo‘llari ustidan quriladi. Router javob bermasa ilova uzilib qolmaydi: taxminiy punktir chiziq va ogohlantirish ko‘rsatadi.
 
 ### GPS kuzatuvi
 
@@ -262,10 +274,11 @@ Bu jadval kod holatini bildiradi, testdan o‘tganlikni emas.
 
 | Imkoniyat | Holat |
 | --- | --- |
-| Xarita, markerlar, klasterlar, yo‘nalish chizig‘i | Yozilgan |
+| Yandex xarita, markerlar, davlat chegaralari va O‘zbekiston ajratilishi | Yozilgan |
+| Avtomobil yo‘llari ustidan marshrut | Yandex Router kaliti bilan yozilgan; fura cheklovlari hisoblanmaydi |
 | Mobil pastki panel, kompyuter paneli, tungi rejim | Yozilgan |
 | Qidiruv, tezkor/kengaytirilgan filtr, saqlangan e’lonlar | Yozilgan |
-| Email/parol va Telegram kirishi | Yozilgan; email tasdiqlash yo‘q |
+| Telefon/parol, Telegram bot kodi va Mini App avtomatik kirishi | Yozilgan; haqiqiy botda sinalmagan |
 | Profil va uch rol | Yozilgan |
 | Neon bazaga e’lon yaratish, ko‘rish, yopish | Yozilgan |
 | Taklif, ikki tomonlama tasdiq, ortish, yetkazish, bekor qilish | Yozilgan |
@@ -284,7 +297,7 @@ Bu jadval kod holatini bildiradi, testdan o‘tganlikni emas.
 | Click, Payme, Uzum, escrow, pullik obuna, Boost | Kiritilmagan; provayder shartnomasi va integratsiya kerak |
 | Elektron TTN va ishonchnoma, B2B hisobotlar | Kiritilmagan |
 | PMTiles, oflayn koridor tayllari, Valhalla truck-routing | Kiritilmagan |
-| Emailni tasdiqlash, email orqali parol tiklash, MFA | Kiritilmagan |
+| Parolni tiklash va MFA | Kiritilmagan |
 | KYC hujjatlarini avtomatik tekshirish | Kiritilmagan; administrator tasdig‘i mavjud |
 
 Hujjatlardagi pullik tariflar, 500 foydalanuvchilik marketing rejasi va daromad taxminlari biznes g‘oyalari sifatida ko‘rilgan. Ular ishlayotgan mahsulot natijasi yoki avtomatik to‘lov funksiyasi sifatida yozilmagan.
@@ -296,13 +309,15 @@ Hujjatlardagi pullik tariflar, 500 foydalanuvchilik marketing rejasi va daromad 
 | Demo ma’lumotlar ko‘rinmoqda | `DATABASE_URL` production muhitiga qo‘shilganini tekshiring va Redeploy qiling |
 | `APP_URL sozlanmagan` | Aniq production URL’ni kiriting va Redeploy qiling |
 | `So‘rov manbasi ruxsat etilmagan` | Brauzerdagi domen `APP_URL` bilan aynan bir xil bo‘lsin |
-| Serverda xatolik | Vercel Function Logs’ni oching; Neon’da `schema.sql` to‘liq bajarilganini tekshiring |
+| Serverda xatolik | Vercel Function Logs’ni oching; Neon’da `schema.sql` va `002_telegram_phone_auth.sql` bajarilganini tekshiring |
 | `relation ... does not exist` | Boshqa Neon database/branch’ga ulanmadingizmi? Sxemani aynan ulangan bazada bajaring |
 | `function st_... does not exist` | `schema.sql`ning PostGIS qismini ham bajaring |
 | Build xatosi | Vercel Build Logs’dagi birinchi xato va uning atrofidagi matnni yuboring |
 | Telegram imzosi / sessiyasi noto‘g‘ri | Bot tokeni to‘g‘ri botniki ekanini tekshiring, Mini App’ni to‘liq yopib qayta oching |
 | Telegram webhook ishlamaydi | Secret mosligi, HTTPS domen va Vercel Deployment Protection’ni tekshiring; admin tugmasini qayta bosing |
-| Xarita ko‘rinmaydi | Internet, provayder URL, attribution, token/domen ruxsati va WebGL qo‘llovini tekshiring |
+| Bot `/start`ga javob bermaydi | `TELEGRAM_BOT_USERNAME`, token va secret Production’da ekanini, so‘ng admin paneldagi ulash tugmasi bosilganini tekshiring |
+| Xarita ko‘rinmaydi | JavaScript API kaliti, HTTP Referer, internet va brauzer himoyasini tekshiring |
+| Marshrut yo‘ldan emas | `VITE_YANDEX_ROUTER_API_KEY`ga aynan Route Details API kaliti yozilganini tekshiring |
 | Dogruz topilmaydi | Sig‘im, uzunlik, kuzov, loading, payment, harorat, 24 soatlik vaqt oralig‘i, 15 km koridor va yo‘nalish tartibini tekshiring |
 | Parol unutilgan | Avtomatik tiklash yo‘q; tasdiqlangan egaga yordam berish uchun alohida tiklash integratsiyasi kerak |
 
@@ -321,6 +336,7 @@ GitHub’da kerakli faylni almashtirib commit qilsangiz, Vercel avtomatik yangi 
 - [Neon PostGIS kengaytmasi](https://neon.com/docs/extensions/postgis)
 - [Telegram Mini App ma’lumotlarini tekshirish](https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app)
 - [Telegram Bot API](https://core.telegram.org/bots/api)
-- [OpenStreetMap tayllaridan foydalanish qoidalari](https://operations.osmfoundation.org/policies/tiles/)
+- [Yandex Maps JavaScript API](https://yandex.ru/maps-api/docs/js-api/)
+- [Yandex JS API marshrut qurish namunasi](https://yandex.ru/maps-api/docs/js-api/examples/cases/building-route.html)
 
 Texnik arxitektura va chegaralar: **ARXITEKTURA.md**.

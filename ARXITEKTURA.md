@@ -13,7 +13,7 @@ Hujjatlardagi Fastify/Redis/WebSocket monorepozitoriysi foydalanuvchining sodda 
 3. Kirishda server yangi tasodifiy sessiya tokeni beradi. Bazada tokenning SHA-256 xeshi, brauzerda `sessionStorage`dagi asl token saqlanadi.
 4. Keyingi himoyalangan so‘rovlarda `Authorization: Bearer ...` yuboriladi. Sessiya 7 kun amal qiladi; tab yopilganda brauzerdagi token yo‘qolishi mumkin.
 5. E’lon shakli Zod orqali serverda tekshiriladi. Rol, telefon, sanalar va koordinata oralig‘i ham tekshiriladi.
-6. Routing provayderi bo‘lsa backend chiziqni oladi; bo‘lmasa nuqtalar orasidagi taxminiy chiziq yoziladi.
+6. Baza koordinatalar orasidagi taxminiy chiziqni saqlaydi. E’lon tanlanganda brauzer Yandex Router’dan avtomobil yo‘li geometriyasini olib, xaritada yo‘llar ustidan chizadi; Router ishlamasa saqlangan punktir chiziqqa qaytadi.
 7. Takliflar `offer_booking`, holat o‘zgarishlari `change_booking` SQL funksiyalari ichida bajariladi.
 8. Xarita va kabinet navbatdagi yangilanishda yangi holatni oladi.
 
@@ -21,8 +21,11 @@ Hujjatlardagi Fastify/Redis/WebSocket monorepozitoriysi foydalanuvchining sodda 
 
 | Jadval | Mazmuni |
 | --- | --- |
-| `users` | Email yoki Telegram identifikatori, rol, profil, administrator/tasdiq/blok holati, tanlangan GPS reysi |
+| `users` | Telefon, Telegram identifikatori, rol, profil, telefon/onboarding/admin/tasdiq/blok holati, tanlangan GPS reysi |
 | `sessions` | Xeshlangan token va amal muddati |
+| `phone_verifications` | Web ro‘yxatdan o‘tish uchun bir martalik Telegram deep-link, kod va amal muddati |
+| `telegram_states` | Botdagi telefon/ism/tasdiqlash qadamining vaqtinchalik holati |
+| `telegram_updates` | Telegram webhook update ID’lari bo‘yicha takroriy ishlashdan himoya |
 | `listings` | Yuk va transport e’lonlari, koordinatalar, marshrut, sig‘im, narx va vaqt |
 | `bookings` | Yuk–transport kelishuvi va uning bosqichi |
 | `events` | Foydalanuvchi + UUID bo‘yicha bajarilgan holat amallari |
@@ -76,7 +79,10 @@ Qaytish yuklari truck manzilidan 30 km, boshlang‘ich nuqtasidan 50 km ichidagi
 ## Auth va vakolat
 
 - Parol `scrypt` bilan tasodifiy salt asosida xeshlanadi; ochiq parol saqlanmaydi.
+- Web ro‘yxatdan o‘tishda ism, `+998` telefon va kamida 8 belgili parol olinadi. Bot deep-link orqali aynan shu telefonning Telegram kontaktini tekshiradi va 10 daqiqalik bir martalik kod beradi.
+- Tasdiqlash kodi xeshlangan holda saqlanadi, beshta urinish bilan cheklanadi va muvaffaqiyatli ishlatilganda foydalanuvchi yaratish bilan bitta SQL statement ichida sarflanadi.
 - Telegram `initData` backendda HMAC-SHA256 va `auth_date` bilan tekshiriladi. `initDataUnsafe` ishonch manbasi sifatida ishlatilmaydi.
+- Mini App Telegram ichidan ochilganda Telegram profili avtomatik upsert qilinadi; telefon tasdiqlanmaguncha e’lon yaratish ochilmaydi.
 - Qayta ishlatilgan Telegram kirish ma’lumotining amal oynasi 1 soat. WebApp uzoq ochiq qolib sessiya yo‘qolsa qayta ochish kerak.
 - Telegram tokeni va Neon ulanishi frontendga kiritilmaydi.
 - POST/PATCH/DELETE uchun `Origin` aynan `APP_URL` bo‘lishi va content-type JSON bo‘lishi kerak. Webhook alohida secret header bilan tekshiriladi.
@@ -87,7 +93,7 @@ Qaytish yuklari truck manzilidan 30 km, boshlang‘ich nuqtasidan 50 km ichidagi
 - So‘rovlar parameterized SQL orqali bajariladi. Kutilmagan ichki xatolar foydalanuvchiga DB tafsilotlarini chiqarmaydi.
 - Auth va kontakt rate limitlari serverless instansiya xotirasida emas, PostgreSQL’da saqlanadi.
 
-Email tasdiqlash, forgot-password, MFA, hisoblarni bog‘lash, botga qarshi CAPTCHA va hujjat KYC tizimi mavjud emas. Hozirgi email kirishini tasdiqlangan shaxs deb hisoblamang. Browser JS sessiya tokeniga kira oladi; XSSga qarshi qat’iy CSP va cookie arxitekturasiga o‘tish katta ishlab chiqarish ishga tushirishidan oldin alohida tekshiriladi.
+Forgot-password, MFA, avtomatik konfliktli hisoblarni birlashtirish, botga qarshi CAPTCHA va hujjat KYC tizimi mavjud emas. Telegram kontakt tasdig‘i telefon egasining shaxsiy yoki yuridik identifikatsiyasi emas. Browser JS sessiya tokeniga kira oladi; XSSga qarshi qat’iy CSP va cookie arxitekturasiga o‘tish katta ishlab chiqarish ishga tushirishidan oldin alohida tekshiriladi.
 
 ## GPS va webhook
 
@@ -97,7 +103,13 @@ Telegram webhook faqat private chat va `live_period` mavjud location’ni qabul 
 
 GPS sakrashini transport tezligi bilan filtrlash, snap-to-road, sensor fusion va marshrut bo‘ylab animatsiya kiritilmagan. GPS rasman “har doim ishlaydi” deb ko‘rsatilmaydi; e’lon tafsilotida timestamp bor. GPS yozuvlarining tarixiy izi saqlanmaydi, faqat oxirgi nuqta saqlanadi.
 
-Bot `/start`, mini-app menyu va live location’ni qo‘llaydi. Hozir match yoki booking notification worker yo‘q. `/start` takroriy webhook delivery’da ikki marta javob berishi mumkin; biznes sig‘im amallariga ta’sir qilmaydi.
+Bot `/start`dan keyin majburiy kontakt, ism va interaktiv rol tanlash onboardingini, web uchun bir martalik tasdiqlash kodini, Mini App tugmasini, profil/e’lonlar/GPS/yordam callbacklarini va live location’ni qo‘llaydi. `telegram_updates` har bir update ID’ni bir marta ishlaydi; qayta ishlash xato tugasa ID o‘chirilib Telegram retry’iga ruxsat beriladi. Hozir match yoki booking notification worker yo‘q.
+
+## Xarita va routing
+
+Yandex Maps JavaScript API davlat chegaralari va bazaviy xaritani beradi. Natural Earth’ning public-domain 1:110m poligoni O‘zbekistonni yashil kontur va yengil shaffof qatlam bilan ajratadi. Bu ma’muriy-huquqiy da’vo emas, faqat vizual ajratishdir.
+
+Tanlangan yuk yoki transport uchun `ymaps3.route` avtomobil marshrutini qaytaradi. Buning uchun JavaScript API kalitidan tashqari **API Получения деталей маршрута** kaliti `VITE_YANDEX_ROUTER_API_KEY`da bo‘lishi kerak. Hozir bu chiziq faqat frontend ko‘rinishi uchun: bazadagi dogruz koridori taxminiy saqlangan route’dan foydalanadi. Router yirik yuk mashinasi gabariti, og‘irlik cheklovi, pullik yo‘l yoki bojxona talablarini hisoblaydi deb da’vo qilinmaydi.
 
 ## Oflayn navbat
 
@@ -111,7 +123,7 @@ Service Worker faqat o‘z origin’idagi ilova qobig‘i va hashli `/assets/` f
 
 Hozir joriy feed 100 tadan offset pagination bilan olinadi. Yangi yozuvlar kelganda pagination oynasi siljishi mumkin; frontend ID bo‘yicha duplikatlarni olib tashlaydi, lekin bu cursor pagination o‘rnini to‘liq bosmaydi. Shaxsiy kabinet oxirgi 200 e’lon/buyurtmani, administrator oxirgi 100 foydalanuvchini ko‘rsatadi.
 
-Tavsiya etiladigan keyingi ishlar: cursor pagination, viewport BBOX qidiruvi, haqiqiy routing/detour, managed notification queue, object storage va foto-fiksatsiya, audit log, email auth recovery, kompaniya rollari, kundalik backup/restore amaliyoti, yuklama va real qurilma testlari. Pullik funksiyalar faqat provayder shartnomasi, webhook imzo tekshiruvi, idempotent payment ledger va reconciliation bilan qo‘shiladi.
+Tavsiya etiladigan keyingi ishlar: cursor pagination, viewport BBOX qidiruvi, backendda yo‘l geometriyasi va haqiqiy detour, truck-specific routing, managed notification queue, object storage va foto-fiksatsiya, audit log, telefon orqali xavfsiz parol tiklash, kompaniya rollari, kundalik backup/restore amaliyoti, yuklama va real qurilma testlari. Pullik funksiyalar faqat provayder shartnomasi, webhook imzo tekshiruvi, idempotent payment ledger va reconciliation bilan qo‘shiladi.
 
 Muddati tugagan e’lonlar so‘rov vaqtida filtrlanadi, shuning uchun Vercel cron shart emas. `sessions`, `rate_limits`, tarixiy `events` va yopilgan e’lonlar uchun retention/cleanup siyosatini alohida belgilang. Idempotency tarixini oflayn qayta yuborish oynasidan oldin o‘chirmang. Hozir avtomatik ma’lumot o‘chirish ishga tushirilmagan.
 

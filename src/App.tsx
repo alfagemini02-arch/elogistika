@@ -29,7 +29,7 @@ export default function App(){
  useEffect(()=>{void loadMine();},[loadMine]);
  useEffect(()=>{
   let alive=true;const tg=telegram();tg?.ready();tg?.expand();tg?.disableVerticalSwipes?.();
-  const init=async()=>{try{const cfg=await api<{demo:boolean;telegram:boolean}>('config');if(alive)setDemo(cfg.demo);if(getToken()){const r=await api<{user:User}>('me');if(alive)setUser(r.user);}else if(tg?.initData&&cfg.telegram){const r=await api<{user:User;token:string}>('auth','POST',{mode:'telegram',initData:tg.initData});if(alive){saveAuth(r.token);setUser(r.user);if(r.user.role==='shipper')setKind('truck');}}}catch(e){if(e instanceof ApiError&&e.status===401)void clearAuth();else if(alive)notify((e as Error).message);}};void init();
+  const init=async()=>{try{const cfg=await api<{demo:boolean;telegram:boolean}>('config');if(alive)setDemo(cfg.demo);if(getToken()){const r=await api<{user:User}>('me');if(alive){setUser(r.user);if(!r.user.onboarding_complete){setView('profile');notify('Telefon, ism va rolingizni tasdiqlab ro‘yxatdan o‘tishni yakunlang.');}}}else if(tg?.initData&&cfg.telegram){const r=await api<{user:User;token:string}>('auth','POST',{mode:'telegram',initData:tg.initData});if(alive){saveAuth(r.token);setUser(r.user);if(!r.user.onboarding_complete){setView('profile');notify('Telegram profilingiz aniqlandi. Endi telefoningizni tasdiqlang.');}else if(r.user.role==='shipper')setKind('truck');}}}catch(e){if(e instanceof ApiError&&e.status===401)void clearAuth();else if(alive)notify((e as Error).message);}};void init();
   return()=>{alive=false;tg?.enableVerticalSwipes?.();};
  },[notify]);
  useEffect(()=>{document.documentElement.dataset.theme=dark?'dark':'light';localStorage.setItem('yolyuk-theme',dark?'dark':'light');},[dark]);
@@ -48,10 +48,10 @@ export default function App(){
  useEffect(()=>{if(!selected)return;const current=[...items,...mine].find(i=>i.id===selected.id);if(current)setSelected(current);},[items,mine]);
  const select=useCallback((item:Listing)=>{setSelected(item);setSnap(1);telegram()?.HapticFeedback?.selectionChanged();},[]);
  const toggleSave=(id:string)=>setSaved(s=>s.includes(id)?s.filter(v=>v!==id):[...s,id]);
- const requireUser=(fn:()=>void)=>{if(!user){setModal('auth');return;}fn();};
- const navigate=(v:string)=>{setMore(false);if(['trips','profile','admin'].includes(v)&&!user){setModal('auth');return;}setView(v);setSelected(null);};
+ const requireUser=(fn:()=>void)=>{if(!user){setModal('auth');return;}if(!user.onboarding_complete){setView('profile');notify('Avval telefon va profilingizni tasdiqlang.');return;}fn();};
+ const navigate=(v:string)=>{setMore(false);if(['trips','profile','admin'].includes(v)&&!user){setModal('auth');return;}if(user&&!user.onboarding_complete&&v!=='profile'){setView('profile');notify('Avval ro‘yxatdan o‘tishni yakunlang.');return;}setView(v);setSelected(null);};
  const reloadAll=()=>{void refresh();void loadMine();};
- const onAuth=(u:User)=>{setUser(u);closeModal();setKind(u.role==='shipper'?'truck':'cargo');if(!u.phone){setView('profile');notify('Davom etish uchun telefon va rolingizni kiriting.');}else notify('Hisobingizga kirdingiz.');};
+ const onAuth=(u:User)=>{setUser(u);closeModal();setKind(u.role==='shipper'?'truck':'cargo');if(!u.onboarding_complete){setView('profile');notify('Telefon, ism va rolingizni tasdiqlab ro‘yxatdan o‘tishni yakunlang.');}else notify('Hisobingizga kirdingiz.');};
  const logout=async()=>{try{await api('logout','POST',{});}catch{}await clearAuth();setUser(null);setMine([]);setView('map');setSelected(null);notify('Hisobdan chiqdingiz.');};
  const visible=useMemo(()=>{
   let result=items.filter(i=>i.kind===kind&&(!from||i.origin===from)&&(!to||i.destination===to));
@@ -66,7 +66,7 @@ export default function App(){
  const cycleSheet=()=>{if(didDrag.current){didDrag.current=false;return;}setSnap(s=>(s+1)%3);};
  const startSheetDrag=(e:ReactPointerEvent<HTMLButtonElement>)=>{drag.current=e.clientY;didDrag.current=false;e.currentTarget.setPointerCapture(e.pointerId);};
  const finishSheetDrag=(e:ReactPointerEvent<HTMLButtonElement>)=>{const delta=e.clientY-drag.current;if(Math.abs(delta)<=35)return;didDrag.current=true;setSnap(s=>Math.max(0,Math.min(2,s+(delta<0?1:-1))));};
- const onCreateAuth=(u:User)=>{setUser(u);if(!u.phone){closeModal();setView('profile');notify('Avval telefon va rolingizni kiriting.');}};
+ const onCreateAuth=(u:User)=>{setUser(u);closeModal();if(!u.onboarding_complete){setView('profile');notify('Avval telefon va rolingizni tasdiqlang.');}else setModal('create');};
  const showMap=view==='map'||view==='saved';
  return <div className="app-shell"><aside className="rail"><button className="brand-mark" aria-label="Yo‘lYuk bosh sahifa" onClick={()=>navigate('map')}><img src="/icon.svg" alt="Yo‘lYuk"/></button><nav><Nav icon={<MapIcon/>} label="Xarita" active={view==='map'} onClick={()=>navigate('map')}/><Nav icon={<Truck/>} label="Reyslarim" active={view==='trips'} onClick={()=>navigate('trips')}/><Nav icon={<Bookmark/>} label="Saqlangan" active={view==='saved'} onClick={()=>navigate('saved')}/><Nav icon={<UserRound/>} label="Profil" active={view==='profile'} onClick={()=>navigate('profile')}/>{user?.admin&&<Nav icon={<ShieldCheck/>} label="Boshqaruv" active={view==='admin'} onClick={()=>navigate('admin')}/>}</nav><div className="rail-bottom"><button className="icon-button" aria-label={dark?'Kunduzgi rejim':'Tungi rejim'} onClick={()=>setDark(!dark)}>{dark?<Sun size={21}/>:<Moon size={21}/>}</button><button className="icon-button" aria-label="Loyiha haqida" onClick={()=>setModal('about')}><Info size={21}/></button></div></aside>
  <header className="header"><div className="wordmark"><img src="/icon.svg" alt=""/>Yo‘l<span>Yuk</span></div><span className="header-divider"/><p>O‘zbekiston logistika tarmog‘i</p><div className="header-actions"><span className={`connection ${offline?'offline':''}`}><i/>{offline?'Oflayn':demo?'Namuna rejimi':'Har 30 soniyada yangilanadi'}</span><button className="primary" onClick={()=>setModal('create')}><Plus size={18}/> <span>E’lon berish</span></button><button className="avatar" aria-label="Profilni ochish" onClick={()=>navigate('profile')}>{user?user.name.charAt(0):<UserRound size={21}/>}</button></div></header>

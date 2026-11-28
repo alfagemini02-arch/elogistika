@@ -17,7 +17,12 @@ type YandexApi={
  YMapDefaultFeaturesLayer:new (...args:any[])=>YEntity;
  YMapMarker:new (...args:any[])=>YEntity;
  YMapFeature:new (...args:any[])=>YEntity;
+ route?:(options:{points:Point[];type:'driving';bounds?:boolean})=>Promise<{toRoute:()=>{geometry:{coordinates:Point[]};properties?:{bounds?:[Point,Point]}}}[]>;
+ getDefaultConfig?:()=>{setApikeys:(keys:{router:string})=>void};
 };
+
+// Natural Earth 1:110m public-domain outline. The Yandex base layer keeps all neighbouring country borders visible.
+const UZBEKISTAN_OUTLINE:Point[]=[[55.968191,41.308642],[55.928917,44.995858],[58.503127,45.586804],[58.689989,45.500014],[60.239972,44.784037],[61.05832,44.405817],[62.0133,43.504477],[63.185787,43.650075],[64.900824,43.728081],[66.098012,42.99766],[66.023392,41.994646],[66.510649,41.987644],[66.714047,41.168444],[67.985856,41.135991],[68.259896,40.662325],[68.632483,40.668681],[69.070027,41.384244],[70.388965,42.081308],[70.962315,42.266154],[71.259248,42.167711],[70.420022,41.519998],[71.157859,41.143587],[71.870115,41.3929],[73.055417,40.866033],[71.774875,40.145844],[71.014198,40.244366],[70.601407,40.218527],[70.45816,40.496495],[70.666622,40.960213],[69.329495,40.727824],[69.011633,40.086158],[68.536416,39.533453],[67.701429,39.580478],[67.44222,39.140144],[68.176025,38.901553],[68.392033,38.157025],[67.83,37.144994],[67.075782,37.356144],[66.518607,37.362784],[66.54615,37.974685],[65.215999,38.402695],[64.170223,38.892407],[63.518015,39.363257],[62.37426,40.053886],[61.882714,41.084857],[61.547179,41.26637],[60.465953,41.220327],[60.083341,41.425146],[59.976422,42.223082],[58.629011,42.751551],[57.78653,42.170553],[56.932215,41.826026],[57.096391,41.32231],[55.968191,41.308642]];
 
 let yandexLoader:Promise<YandexApi>|null=null;
 const yandexGlobal=()=> (window as typeof window&{ymaps3?:YandexApi}).ymaps3;
@@ -55,10 +60,12 @@ export default function LogisticsMap({items,selected,onSelect,dark}:{items:Listi
   let active=true;
   loadYandexMaps(key).then(ymaps=>{
    if(!active||!root.current)return;
+   const routerKey=String(import.meta.env.VITE_YANDEX_ROUTER_API_KEY||'').trim();if(routerKey&&ymaps.getDefaultConfig)ymaps.getDefaultConfig().setApikeys({router:routerKey});
    api.current=ymaps;
-   const instance=new ymaps.YMap(root.current,{location:{center:[66.8,40.7],zoom:6.2},theme:dark?'dark':'light',zoomRange:{min:4,max:18}},[
+   const instance=new ymaps.YMap(root.current,{location:{center:[66.8,40.7],zoom:6.2},theme:dark?'dark':'light',zoomRange:{min:4,max:18},worldOptions:{cyclicalX:false,cyclicalY:false}},[
     new ymaps.YMapDefaultSchemeLayer({}),new ymaps.YMapDefaultFeaturesLayer({})
    ]);
+   instance.addChild(new ymaps.YMapFeature({id:'uzbekistan-outline',geometry:{type:'Polygon',coordinates:[UZBEKISTAN_OUTLINE]},style:{fill:'rgba(8,127,81,.09)',stroke:[{color:'#087f51',width:3},{color:'rgba(255,255,255,.82)',width:1}]}}));
    map.current=instance;setReady(true);setMessage('');
   }).catch(error=>{if(active)setMessage((error as Error).message);});
   return()=>{active=false;setReady(false);markers.current=[];route.current=null;map.current?.destroy?.();map.current=null;api.current=null;if(root.current)root.current.replaceChildren();};
@@ -84,12 +91,12 @@ export default function LogisticsMap({items,selected,onSelect,dark}:{items:Listi
   const instance=map.current,ymaps=api.current;
   if(route.current){instance.removeChild(route.current);route.current=null;}
   if(!selected||selected.route.length<2)return;
-  const strokes=selected.route_kind==='road'
-   ?[{color:'rgba(8,127,81,.18)',width:14},{color:'#087f51',width:4}]
-   :[{color:'rgba(8,127,81,.16)',width:12},{color:'#087f51',width:4,dash:[10,8]}];
-  const feature=new ymaps.YMapFeature({id:'selected-route',geometry:{type:'LineString',coordinates:selected.route},style:{stroke:strokes,simplificationRate:0}});
-  route.current=feature;instance.addChild(feature);
-  instance.update({location:{bounds:routeBounds(selected.route),duration:600,easing:'ease-in-out'}});
+  let active=true;
+  const draw=(points:Point[],road:boolean)=>{if(!active)return;const strokes=road?[{color:'rgba(255,255,255,.92)',width:10},{color:'#087f51',width:5}]:[{color:'rgba(255,255,255,.85)',width:9},{color:'#087f51',width:4,dash:[10,8]}];const feature=new ymaps.YMapFeature({id:'selected-route',geometry:{type:'LineString',coordinates:points},style:{stroke:strokes,simplificationRate:0}});route.current=feature;instance.addChild(feature);instance.update({location:{bounds:routeBounds(points),duration:600,easing:'ease-in-out'}});};
+  const routerKey=String(import.meta.env.VITE_YANDEX_ROUTER_API_KEY||'').trim();
+  if(routerKey&&ymaps.route){ymaps.route({points:[selected.pickup,selected.dropoff],type:'driving',bounds:true}).then(routes=>{const road=routes[0]?.toRoute();if(!road?.geometry.coordinates.length)throw new Error('Yo‘l topilmadi.');draw(road.geometry.coordinates,true);setMessage('');}).catch(()=>{draw(selected.route,false);setMessage('Avtomobil yo‘li olinmadi. Hozircha taxminiy yo‘nalish ko‘rsatildi.');});}
+  else{draw(selected.route,false);setMessage('Yo‘llar ustidan marshrut uchun VITE_YANDEX_ROUTER_API_KEY ni sozlang.');}
+  return()=>{active=false;};
  },[selected?.id,selected?.route,selected?.route_kind,ready]);
 
  useEffect(()=>{if(ready&&map.current)map.current.update({theme:dark?'dark':'light'});},[dark,ready]);
