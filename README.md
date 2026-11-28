@@ -1,0 +1,319 @@
+# Yo‘lYuk — O‘zbekiston logistika tarmog‘i
+
+Yuk egalari, haydovchilar va dispetcherlar uchun xarita asosidagi veb-ilova va Telegram Mini App. Kodlar GitHub → Vercel orqali joylashga, ma’lumotlar bazasi esa Neon PostgreSQL uchun yozilgan.
+
+**Kompyuterga hech narsa o‘rnatishingiz shart emas.** Quyidagi barcha bosqichlarni brauzerda bajarasiz. Vercel kutubxonalarni o‘z serverida o‘rnatadi va loyihani yig‘adi.
+
+**Tekshiruv holati:** foydalanuvchi talabiga ko‘ra lokal build, test va brauzer sinovi bajarilmagan. Kod mavjud; uni ishga tushirilgan yoki ishlab chiqarishda tekshirilgan servis deb hisoblamang. Vercel’da chiqqan xatolikning to‘liq matnini keyingi suhbatda yuboring.
+
+## 1. Papkada nima bor?
+
+```text
+E-Logistika/
+├── api/
+│   └── handler.ts       Vercel serverless kirish nuqtasi
+├── server/
+│   ├── api.ts           Barcha backend amallari
+│   └── auth.ts          Parol, sessiya va Telegram imzo tekshiruvi
+├── src/
+│   ├── App.tsx          Xarita ekrani, qidiruv, filtrlar, tafsilotlar
+│   ├── Map.tsx          MapLibre xaritasi va markerlar
+│   ├── Forms.tsx        Kirish, profil, e’lon va taklif shakllari
+│   ├── Dashboard.tsx    Reyslar, oflayn navbat va administrator
+│   ├── client.ts        API, IndexedDB va oflayn sinxronizatsiya
+│   ├── domain.ts        Turlar, tekshiruvlar, dogruz algoritmi
+│   ├── demo.ts          Faqat namoyish uchun e’lonlar
+│   ├── main.tsx         React kirish nuqtasi
+│   └── styles.css       Kompyuter va mobil dizayn
+├── public/
+│   ├── icon.svg
+│   ├── manifest.webmanifest
+│   └── sw.js            Ilova fayllarining oflayn keshi
+├── scripts/
+│   └── dev.ts           Ixtiyoriy lokal ishlab chiqish serveri
+├── schema.sql           Neon jadvallari, indekslar va tranzaksiyalar
+├── README.md            Ushbu qo‘llanma
+├── ARXITEKTURA.md        Ishlash prinsiplari va haqiqiy cheklovlar
+├── .env.example         Sozlama nomlari; haqiqiy sirlar yozilmagan
+├── .gitignore
+├── index.html
+├── package.json
+├── tsconfig.json
+├── vite.config.ts
+└── vercel.json
+```
+
+Ichma-ich papkalar yo‘q. Bitta frontend, bitta serverless API, bitta Neon bazasi ishlatiladi. Alohida Docker, Redis, VPS yoki doimiy Node server kerak emas.
+
+## 2. Neon bazasini yarating
+
+1. [Neon konsoli](https://console.neon.tech/)ga kiring va yangi project yarating.
+2. PostgreSQL bazasini tanlang. Vercel funksiyangizga yaqin hudud tanlash kechikishni kamaytiradi.
+3. Neon ichidagi **SQL Editor**ni oching.
+4. Shu papkadagi **schema.sql** faylini oddiy matn muharririda oching. Ichidagi kodni **to‘liq** SQL Editor’ga nusxalang va ishga tushiring.
+5. Fayl jadvallar, band qilish funksiyalari, PostGIS kengaytmasi va geografik indekslarni yaratadi. Namuna e’lonlar bazaga qo‘shilmaydi.
+6. Neon’dagi **Connect** oynasidan PostgreSQL connection string’ni oling. Pooling yoqilgan ulanishni tanlashingiz mumkin. Berilgan `sslmode=require` va boshqa parametrlarni olib tashlamang.
+
+Connection string taxminan quyidagicha ko‘rinadi:
+
+```text
+postgresql://USER:PASSWORD@YOUR-HOST/neondb?sslmode=require
+```
+
+Bu faqat format namunasi. Neon bergan haqiqiy qiymatni keyin Vercel’dagi `DATABASE_URL`ga kiritasiz. Uni GitHub fayliga yozmang.
+
+`schema.sql`ni qayta bajarish mavjud yozuvlarni o‘chirmaydi. Kelajakdagi jadval o‘zgarishlari uchun alohida migratsiya kerak; `IF NOT EXISTS` eski ustunni avtomatik yangilamaydi.
+
+## 3. Kodlarni GitHub’ga yuklang
+
+1. [GitHub](https://github.com/)da yangi repository yarating. Masalan: `yolyuk`.
+2. Repository ichida **Add file → Upload files**ni oching.
+3. `E-Logistika` papkasining **ichidagi** kod fayllari va `api`, `server`, `src`, `public`, `scripts` papkalarini yuklang. `E-Logistika`ni qo‘shimcha tashqi papka sifatida yuklamang.
+4. Repository bosh sahifasida `package.json`, `vercel.json`, `index.html` ko‘rinishi kerak.
+5. Nuqta bilan boshlanuvchi `.gitignore` va `.env.example` fayllarini ham kiriting. Brauzer ularni tashlab ketsa, **Add file → Create new file** bilan nomini yozib, tarkibini nusxalang.
+6. **Commit changes**ni bosing.
+
+GitHub’ga `.env`, haqiqiy tokenlar, `node_modules`, `dist`, `.npm-cache` yoki `.vercel` yuklanmaydi. `.gitignore` Git buyruqlari uchun ishlaydi; brauzer orqali qo‘lda yuklashda bu fayllarni o‘zingiz tanlamang.
+
+## 4. Vercel’ga ulang
+
+1. [Vercel](https://vercel.com/)ga GitHub hisobingiz bilan kiring.
+2. **Add New → Project → Import Git Repository** orqali `yolyuk`ni tanlang.
+3. Quyidagi sozlamalarni tanlang:
+
+| Sozlama | Qiymat |
+| --- | --- |
+| Framework Preset | Vite |
+| Root Directory | Repository ildizi (`./`) |
+| Build Command | `npm run build` |
+| Output Directory | `dist` |
+| Install Command | Standart `npm install` |
+| Node.js Version | 24.x |
+
+`npm run build` Vercel serverida TypeScript tekshiruvi va frontend yig‘ilishini bajaradi. Sizning kompyuteringizda bajarilmaydi. `api/handler.ts` alohida Vercel Function sifatida xizmat qiladi.
+
+### Birinchi deploy
+
+Avval **Environment Variables**ga quyidagini qo‘shing:
+
+| Nomi | Qiymati |
+| --- | --- |
+| `DATABASE_URL` | Neon’dan olingan haqiqiy connection string |
+
+**Deploy**ni bosing. Vercel sizga `https://SIZNING-LOYIHA.vercel.app` manzilini beradi. Birinchi deploy’da `APP_URL` hali bo‘lmagani sababli yozish va kirish amallari ishlamaydi; bu keyingi qadamda to‘g‘rilanadi.
+
+### Haqiqiy domenni yozish
+
+Project → **Settings → Environment Variables**ga kiring:
+
+| Nomi | Qiymati |
+| --- | --- |
+| `APP_URL` | Aynan siz ochadigan production domen, masalan `https://yolyuk.vercel.app` |
+
+Oxirida `/` qo‘ymaslik qulay. Vercel bergan **haqiqiy** domenni yozing; yuqoridagi namuna domenni ko‘chirmang.
+
+Keyin **Deployments → oxirgi deploy → Redeploy**ni bosing. Environment Variables o‘zgarganda qayta deploy kerak.
+
+`APP_URL` bir xil origin tekshiruvi uchun ishlatiladi. `https://www...`, `https://...` va preview domenlari bir xil manzil emas. Dastlab faqat bitta production domenidan foydalaning. Preview muhit kerak bo‘lsa, uning `APP_URL` va alohida Neon branch’ini sozlang.
+
+### Barcha sozlamalar
+
+| Nomi | Kerakligi | Izoh |
+| --- | --- | --- |
+| `DATABASE_URL` | Haqiqiy rejim uchun shart | Faqat backenddagi Neon siri |
+| `APP_URL` | Kirish va yozish uchun shart | Saytning aniq HTTPS manzili |
+| `TELEGRAM_BOT_TOKEN` | Telegram uchun | BotFather bergan token, faqat backendda |
+| `TELEGRAM_WEBHOOK_SECRET` | Telegram uchun | O‘zingiz yaratgan 32–256 belgili tasodifiy maxfiy matn; faqat harf, raqam, `_`, `-` |
+| `VITE_TELEGRAM_BOT_USERNAME` | Telegram uchun | Botning `@`siz username’i, masalan `yolyuk_bot` |
+| `ROUTING_URL` | Ixtiyoriy | OSRM’ga mos routing xizmatining asosiy HTTPS URL’i; oxirida `/`siz |
+| `VITE_MAP_TILE_URL` | Ixtiyoriy | Raster XYZ tayl shabloni; standart OSM ishlatiladi |
+| `VITE_MAP_ATTRIBUTION` | Ixtiyoriy | Xarita provayderi talab qilgan mualliflik matni |
+
+**`VITE_` bilan boshlangan qiymatlar brauzerga ochiq yuboriladi.** `DATABASE_URL`, bot tokeni yoki webhook secret nomiga hech qachon `VITE_` qo‘shmang. `VITE_MAP_TILE_URL` uchun kalit bo‘lsa, faqat brauzerda ishlatishga mo‘ljallangan, domen bilan cheklangan provayder kaliti bo‘lsin.
+
+## 5. Birinchi hisob va administrator
+
+1. Saytni production domenida oching.
+2. **Profil → Ro‘yxatdan o‘tish** orqali o‘z email va parolingiz bilan hisob yarating.
+3. Ism, telefon va rolingizni saqlang. Telefon formati: `+998901234567`.
+4. Neon SQL Editor’da quyidagini bajaring. Emailni o‘zingizniki bilan almashtiring:
+
+```sql
+UPDATE users
+SET admin = true
+WHERE email = 'sizning-emailingiz@example.com';
+```
+
+5. Saytni qayta oching yoki hisobdan chiqib qayta kiring. Kompyuterda chap menyuda **Boshqaruv**, telefonda **Profil** menyusi ichida **Administrator** chiqadi.
+
+Faqat Telegram hisobi orqali kirgan bo‘lsangiz, profilingizda ko‘rsatilgan Telegram ID bilan:
+
+```sql
+UPDATE users
+SET admin = true
+WHERE telegram_id = 123456789;
+```
+
+Haqiqiy Telegram ID’ni qo‘ying. Hech qaysi hisob o‘zini API orqali administrator qila olmaydi.
+
+Administrator panelidan foydalanuvchini tasdiqlash, bloklash, shikoyatni ko‘rib chiqish va faol kelishuvsiz e’lonni yopish mumkin. **Tasdiqlashdan oldin hujjatlarni haqiqatan tekshirish sizning vazifangiz.** Hujjatlarni avtomatik tekshirish yozilmagan.
+
+## 6. Telegram bot va Mini App — terminalsiz
+
+1. Telegram’dagi rasmiy [@BotFather](https://t.me/BotFather)ni oching.
+2. `/newbot` orqali bot yarating va tokenni oling.
+3. Vercel Environment Variables’ga `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `VITE_TELEGRAM_BOT_USERNAME`ni kiriting. `APP_URL` production HTTPS domen bo‘lsin.
+4. Vercel’da **Redeploy** qiling.
+5. Saytda o‘z administrator hisobingizga kiring.
+6. **Boshqaruv → Telegram botni ulash** tugmasini bosing. Backend Telegram’ga webhook, `/start` buyrug‘i va Mini App menyusini sozlaydi. Token brauzerga chiqarilmaydi.
+7. BotFather’da `/mybots` orqali botning **Main Mini App** manzilini ham shu production domeniga sozlashingiz mumkin.
+8. Bot chatini oching, `/start` yuboring va **Yo‘lYukni ochish** tugmasini bosing.
+
+Vercel Deployment Protection botning webhook so‘rovlarini to‘smasligi kerak. Telegram ulanadigan production sayt tashqi so‘rovlar uchun ochiq bo‘lsin. Preview domenini webhook uchun ishlatmang.
+
+Telegram orqali kirish alohida hisob yaratadi. Email hisobi bilan Telegram hisobini avtomatik birlashtirish yo‘q. Bitta ish jarayoni davomida qaysi hisobdan foydalanayotganingizni tekshiring.
+
+### GPS kuzatuvi
+
+1. Haydovchi yoki dispetcher sifatida transport e’lonini yarating.
+2. **Reyslarim → E’lonlarim → GPS ulash**ni bosing va brauzer joylashuviga ruxsat bering.
+3. Ilova ochiq va oldingi planda turganda koordinata taxminan 60 soniyada yuboriladi.
+4. Fon kuzatuvi uchun **shu Telegram hisobida** bot chatiga kiring va Telegram’ning **Jonli joylashuv / Live Location** funksiyasi bilan joylashuv yuboring.
+5. Bot faqat `GPS ulash` tanlangan bitta faol reysning koordinatasini yangilaydi.
+6. **GPS ulashni to‘xtatish** tugmasi backenddagi ruxsatni ham o‘chiradi. E’lon yopilganda kuzatuv o‘chadi. Telegram’dagi Live Location’ni ham to‘xtating.
+
+GPS ruxsati bo‘lmasa, joylashuv yangilanmaydi. Ilova yopilganda brauzer GPS’i ishlashiga kafolat berilmaydi. Telegram Live Location ishlashi Telegram, telefon ruxsatlari va internetga bog‘liq. E’lon tafsilotida oxirgi GPS vaqti ko‘rsatiladi; eski nuqta jonli deb ko‘rsatilmaydi. Faol e’lon joylashuvi umumiy xaritada ko‘rinishini hisobga oling.
+
+## 7. Loyiha qanday ishlatiladi?
+
+### Yuk egasi
+
+1. Profil rolini **Yuk egasi** qiling.
+2. **E’lon berish → Yuk beraman**.
+3. Yo‘nalish, vaqt, yuk vazni/hajmi/uzunligi, kuzov, yuklash usuli va to‘lovni kiriting.
+4. Xaritaning **Mashinalar** bo‘limidan transport tanlang.
+5. **Bog‘lanish** orqali telefonni oling yoki **Yuk taklif qilish**ni bosing.
+6. Hamkor tasdiqlagach yuk band qilinadi.
+7. Haydovchi **Yukni ortdim**ni bosadi. Yuk yetganda yuk egasi **Yukni qabul qildim**ni bosadi.
+8. Yakunlangan reys bo‘yicha hamkorni bir marta baholang.
+
+### Haydovchi
+
+1. Profil rolini **Haydovchi** qiling.
+2. **Mashinam bor** e’lonini yarating. Og‘irlik, hajm va uzunlikka **hozir ajratilgan bo‘sh sig‘imni** kiriting; bu avtomobilning to‘liq zavod sig‘imi bo‘lishi shart emas.
+3. Qo‘shimcha yuk olishni xohlasangiz **Yo‘l-yo‘lakay qo‘shimcha yuk olaman**ni belgilang.
+4. **Yuklar**dan mos e’lonni tanlab **Transport taklif qilish**ni bosing.
+5. O‘z transportingizni tanlang. Ikkinchi tomon tasdiqlashi kerak.
+6. Tasdiqlanganda uchta o‘lchov ham sig‘imdan ayriladi. Yetkazish tasdiqlanganda yoki ortishdan oldin bekor qilinganda qaytariladi.
+
+### Dispetcher
+
+**Dispetcher** roli o‘z hisobiga yuk va transport e’lonlarini joylay oladi. Har e’londa rol ochiq ko‘rsatiladi. Bu versiyada kompaniya ichidagi ko‘p foydalanuvchili jamoalar, xodimlarga huquq taqsimlash va alohida avt park hisobi yo‘q.
+
+### Band qilish qoidasi
+
+- Taklif yuborish sig‘imni band qilmaydi.
+- Taklifni faqat qarshi tomon tasdiqlaydi; yuboruvchi o‘z taklifini qabul qila olmaydi.
+- Server yuk, transport, egalar, faol holat, muddat, vazn, hajm, uzunlik, kuzov, to‘lov, yuklash usuli va sovutkich haroratini tekshiradi.
+- Bir yukni ikki mashinaga tasdiqlashga baza yo‘l qo‘ymaydi.
+- Tasdiqlangan, ammo ortilmagan taklifni har ikki tomon bekor qila oladi.
+- Ortilgan yukni oddiy tugma bilan bekor qilib bo‘lmaydi; nizo bo‘lsa administratorga murojaat qiling.
+- Yetkazishni yuk egasi tasdiqlaydi. Ungacha sig‘im band turadi.
+- Marshrut va kelish vaqti bo‘yicha yakuniy kelishuvni tomonlar qiladi. Taklif jo‘natish uchun bir xil shahar nomlari majburiy emas.
+
+## 8. Xarita va real yo‘l marshruti
+
+Standart xarita MapLibre ichida OpenStreetMap raster tayllarini ko‘rsatadi. Markerlar GPU qatlamlari orqali chiziladi, yaqin markerlar klasterlanadi. Klaster ustiga bosish xaritani yaqinlashtiradi.
+
+**Routing alohida xizmat.** `ROUTING_URL` sozlanmasa yoki xizmat javob bermasa, boshlanish va tugash nuqtasi orasida punktir, taxminiy chiziq chiziladi. Bu holat interfeysda yoziladi. Yo‘l masofasi yoki ETA sifatida yashirincha ko‘rsatilmaydi.
+
+Aniq avtomobil yo‘li uchun OSRM API’ga mos provayder sozlang. Backend quyidagi endpointni chaqiradi:
+
+```text
+{ROUTING_URL}/route/v1/driving/lng1,lat1;lng2,lat2?overview=full&geometries=geojson
+```
+
+Provayderning avtomobil profili fura uchun balandlik, og‘irlik, Qamchiq cheklovlari va yo‘lning yuk mashinasiga yaroqliligini avtomatik kafolatlamaydi. Maxsus truck-routing bu versiyaga kiritilmagan. `ROUTING_URL` yangilangani eski e’lonlar marshrutini qayta hisoblamaydi; yangi e’lonlar yangi sozlamadan foydalanadi.
+
+OSM ommaviy tayllari boshlang‘ich ko‘rish uchun ishlatiladi. Katta yuklama uchun o‘z xarita provayderingiz va uning tarifini tanlang. `VITE_MAP_TILE_URL` **raster XYZ** URL bo‘lishi kerak; vektor style JSON yoki `.pmtiles` manzilini unga qo‘yib bo‘lmaydi. Ko‘rinadigan attribution saqlansin.
+
+## 9. Oflayn rejim
+
+- Oldin ochilgan ilova fayllari Service Worker’da keshlanadi.
+- Oxirgi olingan umumiy e’lonlar IndexedDB’da saqlanadi.
+- Reys holatini o‘zgartirish va GPS ma’lumotlari aloqa uzilganda navbatga yoziladi.
+- Aloqa qaytsa va ayni foydalanuvchining sessiyasi faol bo‘lsa, navbat ketma-ket yuboriladi.
+- Har bir reys amali UUID bilan serverda idempotent bajariladi: javob yo‘qolib qayta yuborilsa, sig‘im ikkinchi marta ayrilmaydi.
+- Server rad etgan amal **Reyslarim → Oflayn navbat**da xato matni bilan qoladi. Uni ko‘rib, kerak bo‘lsa navbatdan olib tashlang.
+- Yangi e’lon va yangi takliflar oflayn saqlanmaydi. Serverga yetmagan amal “bajarildi” deb ko‘rsatilmaydi.
+- Xaritani to‘liq oflayn ko‘rish, koridor tayllarini oldindan yuklash va foto navbati yo‘q. OSM ommaviy tayllarini ommaviy yuklash ataylab yozilmagan.
+- Birinchi ochilish internet talab qiladi. Brauzer keshni tozalasa yoki IndexedDB ishlamasa, oflayn imkoniyatlar kamayadi.
+
+## 10. Qaysi imkoniyatlar yozilgan, qaysilari ulanmagan?
+
+Bu jadval kod holatini bildiradi, testdan o‘tganlikni emas.
+
+| Imkoniyat | Holat |
+| --- | --- |
+| Xarita, markerlar, klasterlar, yo‘nalish chizig‘i | Yozilgan |
+| Mobil pastki panel, kompyuter paneli, tungi rejim | Yozilgan |
+| Qidiruv, tezkor/kengaytirilgan filtr, saqlangan e’lonlar | Yozilgan |
+| Email/parol va Telegram kirishi | Yozilgan; email tasdiqlash yo‘q |
+| Profil va uch rol | Yozilgan |
+| Neon bazaga e’lon yaratish, ko‘rish, yopish | Yozilgan |
+| Taklif, ikki tomonlama tasdiq, ortish, yetkazish, bekor qilish | Yozilgan |
+| Sig‘imni atomar hisoblash va takroriy so‘rovdan himoya | SQL funksiyalarida yozilgan |
+| PostGIS koridor qidiruvi va dogruz saralash | Yozilgan; og‘ish taxminiy, yo‘l bo‘yicha aniq detour emas |
+| Qaytish yuklari | Geografik nomzodlar; yangi reys va kelishuv kerak |
+| GPS: ochiq ilova va Telegram Live Location | Yozilgan; real qurilmada sinalmagan |
+| Reys yakunida baholash | Yozilgan |
+| Shikoyatlar va administrator | Yozilgan |
+| Administrator panelidan Telegram webhook sozlash | Yozilgan |
+| IndexedDB navbat va ilova keshi | Yozilgan; to‘liq oflayn xarita emas |
+| Ovozli e’lonni AI orqali ajratish | Kiritilmagan |
+| Rasm yuklash va foto-fiksatsiya | Kiritilmagan; object storage kerak |
+| Telegram guruhlaridan parser | Kiritilmagan |
+| Mos yuk haqida avtomatik Telegram push | Kiritilmagan; delivery queue/worker kerak |
+| Click, Payme, Uzum, escrow, pullik obuna, Boost | Kiritilmagan; provayder shartnomasi va integratsiya kerak |
+| Elektron TTN va ishonchnoma, B2B hisobotlar | Kiritilmagan |
+| PMTiles, oflayn koridor tayllari, Valhalla truck-routing | Kiritilmagan |
+| Emailni tasdiqlash, email orqali parol tiklash, MFA | Kiritilmagan |
+| KYC hujjatlarini avtomatik tekshirish | Kiritilmagan; administrator tasdig‘i mavjud |
+
+Hujjatlardagi pullik tariflar, 500 foydalanuvchilik marketing rejasi va daromad taxminlari biznes g‘oyalari sifatida ko‘rilgan. Ular ishlayotgan mahsulot natijasi yoki avtomatik to‘lov funksiyasi sifatida yozilmagan.
+
+## 11. Ko‘p uchraydigan sozlama xatolari
+
+| Xabar / holat | Nima qilish kerak |
+| --- | --- |
+| Demo ma’lumotlar ko‘rinmoqda | `DATABASE_URL` production muhitiga qo‘shilganini tekshiring va Redeploy qiling |
+| `APP_URL sozlanmagan` | Aniq production URL’ni kiriting va Redeploy qiling |
+| `So‘rov manbasi ruxsat etilmagan` | Brauzerdagi domen `APP_URL` bilan aynan bir xil bo‘lsin |
+| Serverda xatolik | Vercel Function Logs’ni oching; Neon’da `schema.sql` to‘liq bajarilganini tekshiring |
+| `relation ... does not exist` | Boshqa Neon database/branch’ga ulanmadingizmi? Sxemani aynan ulangan bazada bajaring |
+| `function st_... does not exist` | `schema.sql`ning PostGIS qismini ham bajaring |
+| Build xatosi | Vercel Build Logs’dagi birinchi xato va uning atrofidagi matnni yuboring |
+| Telegram imzosi / sessiyasi noto‘g‘ri | Bot tokeni to‘g‘ri botniki ekanini tekshiring, Mini App’ni to‘liq yopib qayta oching |
+| Telegram webhook ishlamaydi | Secret mosligi, HTTPS domen va Vercel Deployment Protection’ni tekshiring; admin tugmasini qayta bosing |
+| Xarita ko‘rinmaydi | Internet, provayder URL, attribution, token/domen ruxsati va WebGL qo‘llovini tekshiring |
+| Dogruz topilmaydi | Sig‘im, uzunlik, kuzov, loading, payment, harorat, 24 soatlik vaqt oralig‘i, 15 km koridor va yo‘nalish tartibini tekshiring |
+| Parol unutilgan | Avtomatik tiklash yo‘q; tasdiqlangan egaga yordam berish uchun alohida tiklash integratsiyasi kerak |
+
+Xato yuborishda token, parol va `DATABASE_URL`ni yashiring. Xato matni, qaysi tugma bosilgani va Vercel build yoki function logi kifoya.
+
+## 12. Keyingi yangilash
+
+GitHub’da kerakli faylni almashtirib commit qilsangiz, Vercel avtomatik yangi deploy boshlaydi. Faqat frontend o‘zgarsa Neon SQL’ni qayta bajarish shart emas. Baza strukturasi o‘zgarsa migratsiyani alohida bajaring. Environment Variables o‘zgarsa Redeploy qiling.
+
+`package-lock.json` hozir yo‘q: foydalanuvchi o‘rnatish va test qilmaslikni so‘ragan. Versiyalar `package.json`da diapazon bilan ko‘rsatilgan. Keyinchalik tasdiqlangan deploy muhitida lockfile yaratib repository’ga qo‘shish takrorlanuvchi build uchun tavsiya etiladi.
+
+## Rasmiy manbalar
+
+- [Vite loyihasi va api papkasini Vercel’da ishlatish](https://vercel.com/docs/frameworks/frontend/vite)
+- [Neon serverless driver](https://neon.com/docs/serverless/serverless-driver)
+- [Neon PostGIS kengaytmasi](https://neon.com/docs/extensions/postgis)
+- [Telegram Mini App ma’lumotlarini tekshirish](https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app)
+- [Telegram Bot API](https://core.telegram.org/bots/api)
+- [OpenStreetMap tayllaridan foydalanish qoidalari](https://operations.osmfoundation.org/policies/tiles/)
+
+Texnik arxitektura va chegaralar: **ARXITEKTURA.md**.

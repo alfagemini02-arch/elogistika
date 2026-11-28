@@ -1,0 +1,40 @@
+import Dexie, { type EntityTable } from 'dexie';
+import type { Listing, User } from './domain';
+export class ApiError extends Error { constructor(public status:number,message:string){super(message);} }
+export function getToken(){return sessionStorage.getItem('yolyuk-token');}
+export function saveAuth(token:string){sessionStorage.setItem('yolyuk-token',token);}
+export async function api<T>(action:string,method='GET',body?:unknown,params:Record<string,string>={}):Promise<T>{
+ const query=new URLSearchParams({action,...params});const token=getToken();
+ const res=await fetch(`/api?${query}`,{method,headers:{...(method!=='GET'?{'Content-Type':'application/json'}:{}),...(token?{Authorization:`Bearer ${token}`}:{})},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(20000)});
+ const data=await res.json().catch(()=>({error:'Server javobi o‘qilmadi. Vercel API sozlamasini tekshiring.'}));
+ if(!res.ok)throw new ApiError(res.status,data.error||'So‘rov bajarilmadi.');return data;
+}
+type QueueItem={id:string;userId:string;action:'bookings'|'gps';method:string;body:unknown;created:number;error?:string;attempts:number;retryAt:number};
+const db=new Dexie('yolyuk-offline') as Dexie & { outbox:EntityTable<QueueItem,'id'>; cache:EntityTable<{key:string;items:Listing[];demo:boolean;at:number},'key'> };
+db.version(1).stores({outbox:'id,userId,created',cache:'key'});
+export async function cacheListings(items:Listing[],demo:boolean){try{await db.cache.put({key:'public',items,demo,at:Date.now()});}catch{/* private browsing may disable IndexedDB */}}
+export async function cachedListings(){try{return await db.cache.get('public');}catch{return undefined;}}
+export async function queueAction(userId:string,action:QueueItem['action'],body:unknown){
+ const b=body as {event_id?:string;id?:string};const id=b.event_id||crypto.randomUUID();
+ if(action==='gps')await db.outbox.where('userId').equals(userId).filter(v=>v.action==='gps'&&(v.body as {id:string}).id===b.id).delete();
+ await db.outbox.put({id,userId,action,method:action==='gps'?'POST':'PATCH',body,created:Date.now(),attempts:0,retryAt:0});
+ window.dispatchEvent(new Event('queuechange'));
+}
+let syncing=false;
+export async function flushQueue(user:User){
+ if(syncing||!navigator.onLine||!getToken())return;syncing=true;
+ try{const rows=await db.outbox.where('userId').equals(user.id).sortBy('created');for(const row of rows){
+  if(row.error||row.retryAt>Date.now())continue;
+  try{await api(row.action,row.method,row.body);await db.outbox.delete(row.id);}
+  catch(e){if(e instanceof ApiError&&e.status===401)break;
+   if(e instanceof ApiError&&e.status<500&&e.status!==429){await db.outbox.update(row.id,{error:e.message});}
+   else{const attempts=row.attempts+1;await db.outbox.update(row.id,{attempts,retryAt:Date.now()+Math.min(300000,2000*2**attempts)});break;}
+  }
+ }}finally{syncing=false;window.dispatchEvent(new Event('queuechange'));}
+}
+export async function queueItems(userId:string){try{return await db.outbox.where('userId').equals(userId).sortBy('created');}catch{return [];}}
+export async function discardQueue(id:string){await db.outbox.delete(id);window.dispatchEvent(new Event('queuechange'));}
+export async function clearAuth(){sessionStorage.removeItem('yolyuk-token');}
+export type TelegramApp={initData:string;ready:()=>void;expand:()=>void;colorScheme?:'dark'|'light';disableVerticalSwipes?:()=>void;enableVerticalSwipes?:()=>void;openTelegramLink?:(url:string)=>void;requestContact?:(cb:(ok:boolean)=>void)=>void;HapticFeedback?:{selectionChanged:()=>void};BackButton?:{show:()=>void;hide:()=>void;onClick:(cb:()=>void)=>void;offClick:(cb:()=>void)=>void}};
+declare global {interface Window{Telegram?:{WebApp?:TelegramApp}}}
+export function telegram(){return window.Telegram?.WebApp;}

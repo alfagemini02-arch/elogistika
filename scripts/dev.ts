@@ -1,0 +1,11 @@
+import { existsSync } from 'node:fs';
+if(existsSync('.env'))process.loadEnvFile('.env');
+process.env.APP_URL ||= 'http://127.0.0.1:5173';
+const {createServer}=await import('node:http');
+const {handler}=await import('../server/api.ts');
+const {createServer:createVite}=await import('vite');
+const api=createServer((req,res)=>void handler(req,res));
+api.listen(3001,'127.0.0.1');
+const vite=await createVite();await vite.listen();vite.printUrls();
+console.log('API: http://127.0.0.1:3001/api?action=health');
+for(const event of ['SIGINT','SIGTERM'] as const)process.on(event,()=>{api.close();void vite.close().then(()=>process.exit(0));});

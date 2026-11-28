@@ -1,0 +1,54 @@
+import { z } from 'zod';
+export const roles = { driver: 'Haydovchi', shipper: 'Yuk egasi', dispatcher: 'Dispetcher' };
+export const bodies = { tent: 'Tent', ref: 'Refrijerator', bort: 'Bortovoy', van: 'Yopiq kuzov', manipulator: 'Manipulyator' };
+export const vehicles = { labo: 'Damas / Labo', porter: 'Porter / Gazel', isuzu: 'Isuzu', man: 'KamAZ / MAN', fura: 'Fura' };
+export const payments = { cash: 'Naqd', card: 'Karta (P2P)', bank_vat: 'O‘tkazma · QQS', bank: 'O‘tkazma · QQSsiz' };
+export const states: Record<string,string> = { active: 'Faol', closed: 'Yopilgan', booked: 'Band', pending: 'Javob kutilmoqda', accepted: 'Tasdiqlangan', loaded: 'Yo‘lda', delivered: 'Yetkazildi', cancelled: 'Bekor qilingan' };
+export type Point = [number, number];
+export const cities: Record<string, Point> = { Toshkent: [69.2401,41.2995], Samarqand: [66.9597,39.6542], Buxoro: [64.4286,39.7681], Jizzax: [67.8422,40.1158], Guliston: [68.7842,40.4897], 'Qo‘qon': [70.9428,40.5286], 'Farg‘ona': [71.7864,40.3864], Andijon: [72.3442,40.7821], Namangan: [71.6726,40.9983], Navoiy: [65.3792,40.1039], Qarshi: [65.7887,38.8606], Termiz: [67.2783,37.2242], Urganch: [60.6312,41.5506], Nukus: [59.6103,42.4619], Angren: [70.1436,41.0167] };
+export type User = { id: string; name: string; role: keyof typeof roles; phone: string; verified: boolean; admin: boolean; telegram_id?: string; email?: string; tracking_trip?: string | null };
+export type Listing = {
+  id: string; owner_id: string; kind: 'cargo' | 'truck'; title: string; origin: string; destination: string;
+  pickup: Point; dropoff: Point; position: Point; route: Point[]; route_kind: 'road' | 'approximate'; distance_km: number;
+  weight: number; volume: number; length: number; free_weight: number; free_volume: number; free_length: number;
+  body: keyof typeof bodies; vehicle: keyof typeof vehicles; payment: keyof typeof payments; price: number;
+  payment_term: string; departure: string; expires_at: string; created_at: string; gps_at?: string;
+  dogruz: boolean; urgent: boolean; status: string; description: string; owner_name: string; owner_role: keyof typeof roles;
+  verified: boolean; rating?: number; phone?: string; plate: string; loading: 'rear' | 'side' | 'top'; temp_min?: number | null; temp_max?: number | null;
+};
+export type Booking = { id: string; cargo_id: string; truck_id: string; requester_id: string; cargo_owner: string; truck_owner: string; status: string; cargo_title: string; origin: string; destination: string; price: number; truck_title: string; created_at: string; reviewed?: boolean };
+export const pointSchema = z.tuple([z.number().min(55).max(74), z.number().min(36).max(46)]);
+export const listingSchema = z.object({
+  id: z.uuid(), kind: z.enum(['cargo','truck']), title: z.string().trim().min(3).max(120),
+  origin: z.string().trim().min(2).max(100), destination: z.string().trim().min(2).max(100), pickup: pointSchema, dropoff: pointSchema,
+  weight: z.number().positive().max(100), volume: z.number().positive().max(300), length: z.number().positive().max(30),
+  body: z.enum(['tent','ref','bort','van','manipulator']), vehicle: z.enum(['labo','porter','isuzu','man','fura']),
+  payment: z.enum(['cash','card','bank_vat','bank']), price: z.number().int().min(0).max(1_000_000_000),
+  payment_term: z.string().trim().min(2).max(120), departure: z.iso.datetime({ offset: true }),
+  dogruz: z.boolean(), urgent: z.boolean(), description: z.string().trim().max(1500), plate: z.string().trim().max(20),
+  loading: z.enum(['rear','side','top']), temp_min: z.number().min(-40).max(40).nullable(), temp_max: z.number().min(-40).max(40).nullable()
+}).superRefine((v, ctx) => {
+  if (distance(v.pickup,v.dropoff)<1) ctx.addIssue({code:'custom',message:'Jo‘nash va manzil kamida 1 km farq qilsin.'});
+  if (v.temp_min != null && v.temp_max != null && v.temp_min>v.temp_max) ctx.addIssue({code:'custom',message:'Harorat oralig‘i noto‘g‘ri.'});
+  if (v.body==='ref' && (v.temp_min==null || v.temp_max==null)) ctx.addIssue({code:'custom',message:'Sovutkich uchun harorat oralig‘ini kiriting.'});
+});
+export type ListingInput = z.infer<typeof listingSchema>;
+export const profileSchema = z.object({name:z.string().trim().min(2).max(80),phone:z.string().regex(/^\+998\d{9}$/, 'Telefon +998901234567 shaklida bo‘lsin.'),role:z.enum(['driver','shipper','dispatcher'])});
+export function distance(a:Point,b:Point) { const rad=Math.PI/180; const x=(b[1]-a[1])*rad,y=(b[0]-a[0])*rad; const h=Math.sin(x/2)**2+Math.cos(a[1]*rad)*Math.cos(b[1]*rad)*Math.sin(y/2)**2; return 6371*2*Math.asin(Math.min(1,Math.sqrt(h))); }
+export function project(p:Point,route:Point[]) {
+  let total=0,best=Infinity,along=0; const lengths=route.slice(1).map((b,i)=>distance(route[i],b)); const full=lengths.reduce((a,b)=>a+b,0);
+  for(let i=0;i<route.length-1;i++){const a=route[i],b=route[i+1],c=Math.cos(p[1]*Math.PI/180);const dx=(b[0]-a[0])*c,dy=b[1]-a[1];const t=Math.max(0,Math.min(1,(((p[0]-a[0])*c*dx)+(p[1]-a[1])*dy)/(dx*dx+dy*dy||1)));const d=distance(p,[a[0]+(b[0]-a[0])*t,a[1]+dy*t]);if(d<best){best=d;along=total+lengths[i]*t;}total+=lengths[i];}
+  return {offset:best,fraction:full?along/full:0};
+}
+export function matchCargo(truck:Listing,cargo:Listing,radius=15) {
+  if(truck.kind!=='truck'||cargo.kind!=='cargo'||!truck.dogruz||!cargo.dogruz||cargo.status!=='active'||truck.status!=='active'||truck.owner_id===cargo.owner_id) return null;
+  if(new Date(cargo.expires_at).getTime()<Date.now()||new Date(truck.expires_at).getTime()<Date.now())return null;
+  if(cargo.weight>truck.free_weight||cargo.volume>truck.free_volume||cargo.length>truck.free_length||cargo.body!==truck.body||cargo.loading!==truck.loading||cargo.payment!==truck.payment)return null;
+  if(cargo.body==='ref'&&(truck.temp_min==null||truck.temp_max==null||cargo.temp_min==null||cargo.temp_max==null||truck.temp_min>cargo.temp_min||truck.temp_max<cargo.temp_max)) return null;
+  if(Math.abs(new Date(cargo.departure).getTime()-new Date(truck.departure).getTime())>24*3600000)return null;
+  const a=project(cargo.pickup,truck.route),b=project(cargo.dropoff,truck.route),now=project(truck.position,truck.route);
+  if(a.offset>radius||b.offset>radius||b.fraction<=a.fraction||a.fraction<now.fraction-0.02)return null;
+  return {cargo,detour:Math.round((a.offset+b.offset)*2*10)/10,approximate:true};
+}
+export const money=(n:number)=>new Intl.NumberFormat('uz-UZ').format(n);
+export const prettyDate=(s:string)=>new Intl.DateTimeFormat('uz-UZ',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Tashkent'}).format(new Date(s));
