@@ -30,7 +30,8 @@ E-Logistika/
 │   ├── dev.ts           Ixtiyoriy lokal ishlab chiqish serveri
 │   └── neon-deploy.mjs  Neon project va migratsiyalar avtomatikasi
 ├── migrations/
-│   └── 002_telegram_phone_auth.sql  Telefon/Telegram autentifikatsiyasi
+│   ├── 002_telegram_phone_auth.sql  Telefon/Telegram autentifikatsiyasi
+│   └── 003_telegram_role_state.sql  Botdagi interaktiv rol qadami
 ├── schema.sql           Neon jadvallari, indekslar va tranzaksiyalar
 ├── README.md            Ushbu qo‘llanma
 ├── ARXITEKTURA.md        Ishlash prinsiplari va haqiqiy cheklovlar
@@ -68,7 +69,7 @@ Neon API key’ni `.env`, GitHub kodi yoki chatga yozmang. Uni faqat GitHub Acti
 2. PostgreSQL bazasini tanlang. Vercel funksiyangizga yaqin hudud tanlash kechikishni kamaytiradi.
 3. Neon ichidagi **SQL Editor**ni oching.
 4. Shu papkadagi **schema.sql** faylini oddiy matn muharririda oching. Ichidagi kodni **to‘liq** SQL Editor’ga nusxalang va ishga tushiring.
-5. Keyin **migrations/002_telegram_phone_auth.sql** faylini ochib, uni ham to‘liq bajaring. Bu qadam telefon tasdig‘i, bot holati va takroriy webhook himoyasi uchun majburiy.
+5. Keyin **migrations/002_telegram_phone_auth.sql** va **migrations/003_telegram_role_state.sql** fayllarini raqam tartibida to‘liq bajaring. Bu qadamlar telefon tasdig‘i, bot holati va takroriy webhook himoyasi uchun majburiy.
 6. Fayllar jadvallar, band qilish funksiyalari, PostGIS kengaytmasi va geografik indekslarni yaratadi. Namuna e’lonlar bazaga qo‘shilmaydi.
 7. Neon’dagi **Connect** oynasidan PostgreSQL connection string’ni oling. Pooling yoqilgan ulanishni tanlashingiz mumkin. Berilgan `sslmode=require` va boshqa parametrlarni olib tashlamang.
 
@@ -183,7 +184,7 @@ Administrator panelidan foydalanuvchini tasdiqlash, bloklash, shikoyatni ko‘ri
 3. Vercel Environment Variables’ga `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_BOT_USERNAME` va `VITE_TELEGRAM_BOT_USERNAME`ni kiriting. Ikkala username bir xil va `@`siz bo‘lsin. `APP_URL` production HTTPS domen bo‘lsin.
 4. Vercel’da **Redeploy** qiling.
 5. Saytda o‘z administrator hisobingizga kiring.
-6. **Boshqaruv → Telegram botni ulash** tugmasini bosing. Backend webhook, Mini App menyusi, `/start`, `/app`, `/profile`, `/listings`, `/help` buyruqlari va bot tavsifini sozlaydi. Token brauzerga chiqarilmaydi.
+6. Saytning birinchi `/api?action=config` so‘rovi webhook, Mini App menyusi, `/start`, `/app`, `/profile`, `/listings`, `/help` buyruqlari va bot tavsifini avtomatik sozlaydi. **Boshqaruv → Telegram botni ulash** tugmasi sozlamani majburan qayta tekshirish uchun qoladi. Token brauzerga chiqarilmaydi.
 7. BotFather’da `/mybots` orqali botning **Main Mini App** manzilini ham shu production domeniga sozlashingiz mumkin.
 8. Bot chatini ochib `/start` yuboring. Bot so‘ragan tugma orqali telefoningizni ulashing, ism-familiyangizni yozing va interaktiv tugmadan rolingizni tanlang. Keyin bosh menyu ochiladi.
 
@@ -198,7 +199,7 @@ Mini App bot ichidan ochilsa Telegram `initData` serverda tekshiriladi va Telegr
 3. JavaScript API kalitining HTTP Referer chekloviga `elogistika.vercel.app` kabi aniq production domenni kiriting.
 4. Vercel’da ikkala o‘zgaruvchini Production muhitiga saqlang va yangi deploy qiling.
 
-Oddiy Yandex xarita davlat chegaralarini ko‘rsatadi; O‘zbekiston chegarasi ilovada yashil rang bilan alohida ajratilgan. Router kaliti ishlasa tanlangan e’lon chizig‘i avtomobil yo‘llari ustidan quriladi. Router javob bermasa ilova uzilib qolmaydi: taxminiy punktir chiziq va ogohlantirish ko‘rsatadi.
+Oddiy Yandex xarita davlat chegaralarini ko‘rsatadi; O‘zbekiston chegarasi `public/uzbekistan-border.geojson`dagi batafsil ADM0 `MultiPolygon` bilan yashil rangda alohida ajratilgan. Router kaliti ishlasa tanlangan e’lon chizig‘i avtomobil yo‘llari ustidan quriladi. Router javob bermasa ilova uzilib qolmaydi: taxminiy punktir chiziq va ogohlantirish ko‘rsatadi.
 
 ### GPS kuzatuvi
 
@@ -309,7 +310,7 @@ Hujjatlardagi pullik tariflar, 500 foydalanuvchilik marketing rejasi va daromad 
 | Demo ma’lumotlar ko‘rinmoqda | `DATABASE_URL` production muhitiga qo‘shilganini tekshiring va Redeploy qiling |
 | `APP_URL sozlanmagan` | Aniq production URL’ni kiriting va Redeploy qiling |
 | `So‘rov manbasi ruxsat etilmagan` | Brauzerdagi domen `APP_URL` bilan aynan bir xil bo‘lsin |
-| Serverda xatolik | Vercel Function Logs’ni oching; Neon’da `schema.sql` va `002_telegram_phone_auth.sql` bajarilganini tekshiring |
+| Serverda xatolik | Vercel Function Logs’ni oching; Neon’da `schema.sql`, `002_telegram_phone_auth.sql` va `003_telegram_role_state.sql` bajarilganini tekshiring |
 | `relation ... does not exist` | Boshqa Neon database/branch’ga ulanmadingizmi? Sxemani aynan ulangan bazada bajaring |
 | `function st_... does not exist` | `schema.sql`ning PostGIS qismini ham bajaring |
 | Build xatosi | Vercel Build Logs’dagi birinchi xato va uning atrofidagi matnni yuboring |

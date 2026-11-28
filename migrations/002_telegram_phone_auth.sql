@@ -4,22 +4,6 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS phone_verified_at timestamptz;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS onboarding_complete boolean NOT NULL DEFAULT false;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS telegram_username text;
 
--- Old versions allowed the same manually entered phone on several profiles.
--- Keep the oldest Telegram-linked owner first and require the others to verify again.
-WITH ranked_phones AS (
- SELECT id,
-        row_number() OVER (
-         PARTITION BY phone
-         ORDER BY (telegram_id IS NOT NULL) DESC, created_at, id
-        ) AS position
- FROM users
- WHERE phone <> ''
-)
-UPDATE users u
-SET phone = ''
-FROM ranked_phones r
-WHERE u.id = r.id AND r.position > 1;
-
 CREATE UNIQUE INDEX IF NOT EXISTS users_phone_unique
  ON users(phone) WHERE phone <> '';
 
@@ -50,7 +34,7 @@ CREATE INDEX IF NOT EXISTS phone_verifications_expiry ON phone_verifications(exp
 CREATE TABLE IF NOT EXISTS telegram_states (
  telegram_id bigint PRIMARY KEY,
  chat_id bigint NOT NULL,
- step text NOT NULL CHECK(step IN ('need_phone','need_name','need_role','verify_contact')),
+ step text NOT NULL CHECK(step IN ('need_phone','need_name','verify_contact')),
  challenge_id uuid REFERENCES phone_verifications(id) ON DELETE SET NULL,
  updated_at timestamptz NOT NULL DEFAULT now()
 );

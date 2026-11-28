@@ -33,6 +33,21 @@ class HttpError extends Error { constructor(public status:number,message:string)
 const fail=(status:number,message:string):never=>{throw new HttpError(status,message);};
 const database=()=>process.env.DATABASE_URL?neon(process.env.DATABASE_URL):fail(503,'Neon bazasi hali ulanmagan. README bo‘yicha DATABASE_URL ni sozlang.');
 type DB=ReturnType<typeof database>;
+let authSchemaReady:Promise<void>|null=null;
+async function ensureAuthSchema(sql:DB){
+ if(authSchemaReady)return authSchemaReady;
+ authSchemaReady=(async()=>{
+  await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS phone_verified_at timestamptz`;
+  await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS onboarding_complete boolean NOT NULL DEFAULT false`;
+  await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS telegram_username text`;
+  await sql`CREATE TABLE IF NOT EXISTS phone_verifications (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),phone text NOT NULL,name text NOT NULL,password_hash text NOT NULL,link_token_hash text NOT NULL UNIQUE,code_hash text,telegram_id bigint,chat_id bigint,attempts integer NOT NULL DEFAULT 0,expires_at timestamptz NOT NULL DEFAULT now()+interval '15 minutes',code_expires_at timestamptz,used_at timestamptz,created_at timestamptz NOT NULL DEFAULT now())`;
+  await sql`CREATE INDEX IF NOT EXISTS phone_verifications_phone ON phone_verifications(phone,created_at DESC)`;
+  await sql`CREATE INDEX IF NOT EXISTS phone_verifications_expiry ON phone_verifications(expires_at) WHERE used_at IS NULL`;
+  await sql`CREATE TABLE IF NOT EXISTS telegram_states (telegram_id bigint PRIMARY KEY,chat_id bigint NOT NULL,step text NOT NULL CHECK(step IN ('need_phone','need_name','need_role','verify_contact')),challenge_id uuid REFERENCES phone_verifications(id) ON DELETE SET NULL,updated_at timestamptz NOT NULL DEFAULT now())`;
+  await sql`CREATE TABLE IF NOT EXISTS telegram_updates (update_id bigint PRIMARY KEY,processed_at timestamptz NOT NULL DEFAULT now())`;
+ })().catch(error=>{authSchemaReady=null;throw error;});
+ return authSchemaReady;
+}
 const uid=(v:unknown)=>z.uuid().parse(v);
 const numberFields=['weight','volume','length','free_weight','free_volume','free_length','price','distance_km','rating'];
 function listing(row:Record<string,unknown>):Listing {const copy={...row}; delete copy.pickup_geom;delete copy.dropoff_geom;delete copy.route_geom;for(const key of numberFields)if(copy[key]!=null)copy[key]=Number(copy[key]);return copy as unknown as Listing;}
@@ -48,6 +63,24 @@ const contactKeyboard={keyboard:[[{text:'📱 Telefon raqamimni yuborish',reques
 const removeKeyboard={remove_keyboard:true};
 const roleKeyboard={inline_keyboard:[[{text:'🚚 Haydovchi',callback_data:'role_driver'},{text:'📦 Yuk egasi',callback_data:'role_shipper'}],[{text:'🧭 Dispetcher',callback_data:'role_dispatcher'}]]};
 function botMenuMarkup(){const appUrl=process.env.APP_URL!;return {inline_keyboard:[[{text:'🚀 Yo‘lYukni ochish',web_app:{url:appUrl}}],[{text:'👤 Profilim',callback_data:'profile'},{text:'📦 E’lonlarim',callback_data:'listings'}],[{text:'📍 GPS yordam',callback_data:'gps'},{text:'❓ Yordam',callback_data:'help'}]]};}
+let telegramSetup:Promise<{bot:string;webhook:string}>|null=null;
+async function configureTelegramBot(){
+ if(telegramSetup)return telegramSetup;
+ telegramSetup=(async()=>{
+  const token=String(process.env.TELEGRAM_BOT_TOKEN||''),secret=String(process.env.TELEGRAM_WEBHOOK_SECRET||''),appUrl=String(process.env.APP_URL||''),username=(process.env.TELEGRAM_BOT_USERNAME||process.env.VITE_TELEGRAM_BOT_USERNAME||'').replace(/^@/,'');
+  if(!token||!username||!/^[A-Za-z0-9_-]{32,256}$/.test(secret)||!appUrl.startsWith('https://'))fail(503,'Bot tokeni, username, HTTPS APP_URL yoki 32+ belgili webhook secret sozlanmagan.');
+  const root=appUrl.replace(/\/$/,'');
+  await telegramCall('setWebhook',{url:root+'/api?action=telegram-webhook',secret_token:secret,allowed_updates:['message','edited_message','callback_query'],drop_pending_updates:false});
+  await Promise.all([
+   telegramCall('setChatMenuButton',{menu_button:{type:'web_app',text:'Yo‘lYuk',web_app:{url:root}}}),
+   telegramCall('setMyCommands',{commands:[{command:'start',description:'Ro‘yxatdan o‘tish va bosh menyu'},{command:'app',description:'Yo‘lYuk Mini App’ni ochish'},{command:'profile',description:'Profilim'},{command:'listings',description:'E’lonlarim'},{command:'help',description:'Yordam'}]}),
+   telegramCall('setMyDescription',{description:'O‘zbekiston bo‘ylab yuk va transport topish, e’lon joylash va reyslarni boshqarish.'}),
+   telegramCall('setMyShortDescription',{short_description:'Yukingizga yo‘l toping.'})
+  ]);
+  return {bot:`@${username}`,webhook:root+'/api?action=telegram-webhook'};
+ })().catch(error=>{telegramSetup=null;throw error;});
+ return telegramSetup;
+}
 async function sendBotMenu(chatId:number,name='foydalanuvchi'){await telegramSend(chatId,`Assalomu alaykum, ${name}!\n\nYo‘lYuk orqali yuk yoki transport toping, e’lonlaringizni boshqaring va reys holatini kuzating.`,botMenuMarkup());}
 function normalizeTelegramPhone(value:unknown){let digits=String(value||'').replace(/\D/g,'');if(digits.length===9)digits='998'+digits;return '+'+digits;}
 async function sendBotAction(sql:DB,chatId:number,tgId:number,action:string){const users=await sql`SELECT * FROM users WHERE telegram_id=${tgId} AND NOT suspended`;const user=users[0];if(!user?.onboarding_complete){await telegramSend(chatId,'Avval ro‘yxatdan o‘ting: telefon raqamingizni yuboring.',contactKeyboard);return;}if(action==='profile')await telegramSend(chatId,`👤 ${user.name}\n📱 ${user.phone}\n🎯 Rol: ${user.role}\n${user.verified?'✅ Tasdiqlangan':'ℹ️ Hali administrator tasdiqlamagan'}`,botMenuMarkup());else if(action==='listings'){const rows=await sql`SELECT kind,title,origin,destination,status FROM listings WHERE owner_id=${user.id} ORDER BY created_at DESC LIMIT 8`;const text=rows.length?'📦 Oxirgi e’lonlaringiz:\n\n'+rows.map((r:any,i:number)=>`${i+1}. ${r.kind==='truck'?'🚚':'📦'} ${r.title}\n${r.origin} → ${r.destination} · ${r.status}`).join('\n\n'):'Sizda hali e’lon yo‘q.';await telegramSend(chatId,text,botMenuMarkup());}else if(action==='gps')await telegramSend(chatId,'📍 GPS ishlatish:\n1. Mini App ichida transport e’lonini yarating.\n2. Reyslarim bo‘limida “GPS ulash”ni bosing.\n3. Shu chatga Telegram “Jonli joylashuv” yuboring.',botMenuMarkup());else if(action==='app')await telegramSend(chatId,'Yo‘lYuk Mini App’ni oching:',botMenuMarkup());else await telegramSend(chatId,'Yo‘lYuk yordam:\n/start — bosh menyu\n/app — ilovani ochish\n/profile — profil\n/listings — e’lonlarim\n/help — yordam',botMenuMarkup());}
@@ -94,9 +127,10 @@ export async function handler(req:IncomingMessage & {body?:unknown},res:ServerRe
  const reply=(data:unknown,status=200)=>{res.statusCode=status;res.end(JSON.stringify(data));};
  try {
   if(!['GET','POST','PATCH','DELETE'].includes(method))fail(405,'Usul qo‘llanmaydi.');
-   if(action==='config'&&method==='GET')return reply({demo:!process.env.DATABASE_URL,telegram:!!process.env.TELEGRAM_BOT_TOKEN,botUsername:(process.env.TELEGRAM_BOT_USERNAME||process.env.VITE_TELEGRAM_BOT_USERNAME||'').replace(/^@/,''),routing:!!process.env.VITE_YANDEX_ROUTER_API_KEY});
+   if(action==='config'&&method==='GET'){let botReady=false,botError='';if(process.env.TELEGRAM_BOT_TOKEN){try{await configureTelegramBot();botReady=true;}catch(error){botError=(error as Error).message;console.error('Telegram auto-setup failed',{message:botError});}}return reply({demo:!process.env.DATABASE_URL,telegram:!!process.env.TELEGRAM_BOT_TOKEN,botReady,botError,botUsername:(process.env.TELEGRAM_BOT_USERNAME||process.env.VITE_TELEGRAM_BOT_USERNAME||'').replace(/^@/,''),routing:!!process.env.VITE_YANDEX_ROUTER_API_KEY});}
   if(action==='listings'&&method==='GET'&&!process.env.DATABASE_URL)return reply({items:demoListings,demo:true,hasMore:false});
   const sql=database();
+  await ensureAuthSchema(sql);
   if(action==='health'&&method==='GET'){await sql`SELECT 1`;return reply({ok:true});}
   if(action==='telegram-webhook'&&method==='POST')return reply(await webhook(req,sql,await readBody(req)));
   if(method!=='GET'){
@@ -189,11 +223,8 @@ export async function handler(req:IncomingMessage & {body?:unknown},res:ServerRe
   }
   if(action==='admin-bot'&&method==='POST'){
    if(!user.admin)fail(403,'Administrator huquqi kerak.');
-    const {TELEGRAM_BOT_TOKEN:token,TELEGRAM_WEBHOOK_SECRET:secret,APP_URL:appUrl}=process.env;const botUsername=(process.env.TELEGRAM_BOT_USERNAME||process.env.VITE_TELEGRAM_BOT_USERNAME||'').replace(/^@/,'');
-    if(!token||!botUsername||!secret||!/^[A-Za-z0-9_-]{32,256}$/.test(secret)||!appUrl?.startsWith('https://'))fail(400,'Vercel’da bot tokeni, bot username, HTTPS APP_URL va 32+ belgili webhook secretni sozlang.');
-   const root=appUrl!.replace(/\/$/,'');
-    for(const [methodName,payload] of [['setWebhook',{url:root+'/api?action=telegram-webhook',secret_token:secret,allowed_updates:['message','edited_message','callback_query'],drop_pending_updates:false}],['setChatMenuButton',{menu_button:{type:'web_app',text:'Yo‘lYuk',web_app:{url:root}}}],['setMyCommands',{commands:[{command:'start',description:'Ro‘yxatdan o‘tish va bosh menyu'},{command:'app',description:'Yo‘lYuk Mini App’ni ochish'},{command:'profile',description:'Profilim'},{command:'listings',description:'E’lonlarim'},{command:'help',description:'Yordam'}]}],['setMyDescription',{description:'O‘zbekiston bo‘ylab yuk va transport topish, e’lon joylash va reyslarni boshqarish.'}],['setMyShortDescription',{short_description:'Yukingizga yo‘l toping.'}]] as const)await telegramCall(methodName,payload);
-    return reply({ok:true,bot:`@${botUsername}`});
+    telegramSetup=null;const configured=await configureTelegramBot();const info=await telegramCall<{url:string;pending_update_count:number;last_error_message?:string}>('getWebhookInfo',{});
+    return reply({ok:true,...configured,pending:info.pending_update_count,lastError:info.last_error_message||null});
   }
   if(action==='admin'){
    if(!user.admin)fail(403,'Administrator huquqi kerak.');
@@ -207,8 +238,10 @@ export async function handler(req:IncomingMessage & {body?:unknown},res:ServerRe
   if(e instanceof SyntaxError)return reply({error:'JSON formati noto‘g‘ri.'},400);
   const msg=e instanceof Error?e.message:'';const known:Record<string,string>={CAPACITY:'Mashinaning bo‘sh sig‘imi yetarli emas.',FORBIDDEN:'Bu amal uchun ruxsat yo‘q.',CONFLICT:'Holat o‘zgargan. Ma’lumotlarni yangilang.',UNAVAILABLE:'E’lon band, yopilgan yoki muddati tugagan.',NOT_FOUND:'Ma’lumot topilmadi.',INCOMPATIBLE:'Kuzov, yuklash usuli, harorat yoki to‘lov shakli mos emas.',ACTIVE_BOOKING:'Avval faol buyurtmalarni yakunlang yoki bekor qiling.'};
   const key=Object.keys(known).find(k=>msg.includes(k));if(key)return reply({error:known[key]},409);
+  if(['42P01','42703'].includes(String((e as {code?:string}).code||'')))return reply({error:'Neon baza sxemasi eski. GitHub Actions’dagi Neon database migratsiyasini ishga tushiring.'},503);
+  if((e as {code?:string}).code==='23514'&&msg.includes('telegram_states'))return reply({error:'Telegram bot holati uchun 003 migratsiya bajarilmagan.'},503);
   if((e as {code?:string}).code==='23505')return reply({error:'Bunday taklif yoki yozuv allaqachon mavjud.'},409);
-  console.error('API failure',{action,code:(e as {code?:string}).code||'INTERNAL'});return reply({error:'Serverda xatolik. Baza sozlamalari va server logini tekshiring.'},500);
+  console.error('API failure',{action,code:(e as {code?:string}).code||'INTERNAL',message:msg.slice(0,400)});return reply({error:'Serverda xatolik. Baza sozlamalari va server logini tekshiring.'},500);
  }
 }
 

@@ -107,7 +107,7 @@ Bot `/start`dan keyin majburiy kontakt, ism va interaktiv rol tanlash onboarding
 
 ## Xarita va routing
 
-Yandex Maps JavaScript API davlat chegaralari va bazaviy xaritani beradi. Natural Earth’ning public-domain 1:110m poligoni O‘zbekistonni yashil kontur va yengil shaffof qatlam bilan ajratadi. Bu ma’muriy-huquqiy da’vo emas, faqat vizual ajratishdir.
+Yandex Maps JavaScript API davlat chegaralari va bazaviy xaritani beradi. Foydalanuvchi bergan namuna loyihadagi batafsil ADM0 `MultiPolygon GeoJSON` O‘zbekistonni yashil kontur va yengil shaffof qatlam bilan ajratadi; soddalashtirilgan qo‘lda yozilgan kontur ishlatilmaydi. Bu ma’muriy-huquqiy da’vo emas, faqat vizual ajratishdir.
 
 Tanlangan yuk yoki transport uchun `ymaps3.route` avtomobil marshrutini qaytaradi. Buning uchun JavaScript API kalitidan tashqari **API Получения деталей маршрута** kaliti `VITE_YANDEX_ROUTER_API_KEY`da bo‘lishi kerak. Hozir bu chiziq faqat frontend ko‘rinishi uchun: bazadagi dogruz koridori taxminiy saqlangan route’dan foydalanadi. Router yirik yuk mashinasi gabariti, og‘irlik cheklovi, pullik yo‘l yoki bojxona talablarini hisoblaydi deb da’vo qilinmaydi.
 
