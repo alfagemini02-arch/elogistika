@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 if(existsSync('.env'))process.loadEnvFile('.env');
 process.env.APP_URL ||= 'http://127.0.0.1:5173';
 const {createServer}=await import('node:http');
-const {handler}=await import('../server/api.ts');
+const {handler}=await import('../api/handler.ts');
 const {createServer:createVite}=await import('vite');
 const api=createServer((req,res)=>void handler(req,res));
 api.listen(3001,'127.0.0.1');
