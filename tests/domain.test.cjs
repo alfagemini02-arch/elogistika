@@ -10,6 +10,7 @@ const Module=require('node:module');
 const original=Module._resolveFilename;
 Module._resolveFilename=function(name,parent,...rest){
  if(name==='zod')return original.call(this,path.join(modules,'zod'),parent,...rest);
+ if(name.startsWith('.')&&name.endsWith('.js')&&parent?.filename.endsWith('.ts')){const source=path.resolve(path.dirname(parent.filename),name.slice(0,-3)+'.ts');if(fs.existsSync(source))return source;}
  return original.call(this,name,parent,...rest);
 };
 require.extensions['.ts']=(module,filename)=>{

@@ -14,12 +14,15 @@ Sana: 2026-11-29. Ish mavjud loyiha papkasida davom ettirildi. GitHub/Vercel/Neo
 - Yuk partiyalari shakli, bekatlar/mo‘ljallar/partiyalar tafsiloti, mobil va tungi ranglar moslandi.
 - Haqiqiy feed uchun takroriy frontend filtri olib tashlandi. Qo‘shimcha yuklangan natijalar keyingi yangilanishda saqlanadi; limit 1000, filtr bo‘yicha kesh ajratilgan.
 - O‘rnatish hujjatlari va CI tekshiruvlari yangilandi.
+- Vercel logidagi `ERR_MODULE_NOT_FOUND: /var/task/src/domain.ts` xatosi tuzatildi: serverning barcha mahalliy runtime importlari `.js` manzillariga o‘tkazildi va alohida NodeNext tekshiruvi qo‘shildi.
+- Bosh sahifa xarita holatida ochiladi. Telegram profilini yakunlagan foydalanuvchi ham avtomatik ravishda profil sahifasiga o‘tkazilmaydi.
+- Telegram 6.0 da qo‘llanmaydigan vertikal swipe chaqiruvi olib tashlandi; u faqat Mini App 7.7+ bo‘lsa ishlaydi.
 
 ## Bajarilgan tekshiruv
 
 `LOCAL_NODE_MODULES` orqali shu kompyuterdagi mavjud TypeScript/Zod paketlaridan foydalanildi.
 
-- `npm test`: 12 ta test, 12 tasi muvaffaqiyatli.
+- `npm test`: 14 ta test, 14 tasi muvaffaqiyatli. Server importlari, `config` va demo `listings` endpointlarining JavaScript ESM yuklanishi ham tekshirildi.
 - `node scripts/check-local.cjs`: 0 diagnostika. Bu yordamchi tekshiruv; Neon/Dexie uchun stub deklaratsiyalari bor, to‘liq dependency/build tekshiruvi emas.
 - `npm run build`: mahalliy paketlar o‘rnatilmagani sababli `tsc is not recognized` xatosi bilan to‘xtadi; build tayyorlanmadi.
 - `npm install --ignore-scripts --no-audit --no-fund --fetch-retries=0 --fetch-timeout=20000`: `ENOTFOUND registry.npmjs.org`. Paket o‘rnatish va lockfile yaratish amalga oshmadi.

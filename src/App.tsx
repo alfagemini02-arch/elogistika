@@ -7,6 +7,7 @@ import { Modal, AuthForm, ListingForm, OfferForm, Field, ErrorText, SetPasswordF
 import Dashboard, { Empty } from './Dashboard';
 import AdminPortal from './AdminPortal';
 import RouteDetails from './RouteDetails';
+import { initializeTelegramView } from './telegram';
 const LogisticsMap=lazy(()=>import('./Map'));
 type ModalName='auth'|'create'|'offer'|'report'|'about'|'set-password'|null;
 
@@ -14,7 +15,7 @@ export default function App(){return window.location.pathname.replace(/\/+$/,'')
 function PublicApp(){
  const [items,setItems]=useState<Listing[]>([]),[mine,setMine]=useState<Listing[]>([]),[user,setUser]=useState<User|null>(null),[selected,setSelected]=useState<Listing|null>(null);
  const [demo,setDemo]=useState(false),[loading,setLoading]=useState(true),[authChecking,setAuthChecking]=useState(true),[error,setError]=useState(''),[toast,setToast]=useState(''),[offline,setOffline]=useState(!navigator.onLine),[stale,setStale]=useState(false);
- const [view,setView]=useState('list'),[modal,setModal]=useState<ModalName>(null),[kind,setKind]=useState<'cargo'|'truck'>('cargo'),[from,setFrom]=useState(''),[to,setTo]=useState(''),[query,setQuery]=useState('');
+ const [view,setView]=useState('map'),[modal,setModal]=useState<ModalName>(null),[kind,setKind]=useState<'cargo'|'truck'>('cargo'),[from,setFrom]=useState(''),[to,setTo]=useState(''),[query,setQuery]=useState('');
  const [chip,setChip]=useState('all'),[filters,setFilters]=useState(false),[body,setBody]=useState(''),[payment,setPayment]=useState(''),[maxWeight,setMaxWeight]=useState(''),[verified,setVerified]=useState(false),[sort,setSort]=useState('new');
  const [dark,setDark]=useState(()=>localStorage.getItem('yolyuk-theme')==='dark'),[saved,setSaved]=useState<string[]>(()=>{try{return (JSON.parse(localStorage.getItem('yolyuk-saved')||'[]') as unknown[]).filter((id):id is string=>typeof id==='string'&&/^[0-9a-f-]{36}$/i.test(id)).slice(0,500);}catch{return [];}}),[snap,setSnap]=useState(1),[more,setMore]=useState(false);
  const [hasMore,setHasMore]=useState(false),[loadingMore,setLoadingMore]=useState(false),[matches,setMatches]=useState<{cargo:Listing;detour:number}[]>([]),[backhaul,setBackhaul]=useState<Listing[]>([]),[matchLoading,setMatchLoading]=useState(false);
@@ -35,19 +36,20 @@ function PublicApp(){
  useEffect(()=>{const initial=setTimeout(()=>void refresh(),250);const id=setInterval(()=>{if(document.visibilityState==='visible'&&navigator.onLine)void refresh();},30000);return()=>{clearTimeout(initial);clearInterval(id);};},[refresh]);
  useEffect(()=>{void loadMine();},[loadMine]);
  useEffect(()=>{
-  let alive=true;let activeTelegram=telegram();activeTelegram?.ready();activeTelegram?.expand();activeTelegram?.disableVerticalSwipes?.();
+  let alive=true;let activeTelegram=telegram();let restoreTelegram=()=>{};
+  const prepareTelegram=()=>{restoreTelegram();restoreTelegram=initializeTelegramView(activeTelegram);};
   const waitForTelegram=async()=>{for(let attempt=0;attempt<20;attempt++){const current=telegram();if(current?.initData)return current;await new Promise(resolve=>setTimeout(resolve,100));}return telegram();};
-  const applyUser=(next:User,fromTelegram=false)=>{if(!alive)return;setUser(next);setKind(next.role==='shipper'?'truck':'cargo');if(fromTelegram||!next.onboarding_complete)setView('profile');if(!next.onboarding_complete)notify("Telegram profilingiz aniqlandi. Telefon, ism va rolingizni tasdiqlab ro'yxatdan o'tishni yakunlang.");else if(!next.has_password)setModal('set-password');};
+  const applyUser=(next:User)=>{if(!alive)return;setUser(next);setKind(next.role==='shipper'?'truck':'cargo');if(!next.onboarding_complete)setView('profile');if(!next.onboarding_complete)notify("Telegram profilingiz aniqlandi. Telefon, ism va rolingizni tasdiqlab ro'yxatdan o'tishni yakunlang.");else if(!next.has_password)setModal('set-password');};
   const init=async()=>{try{
    const cfg=await api<{demo:boolean;telegram:boolean;botReady?:boolean;botError?:string}>('config');
    if(alive){setDemo(cfg.demo);if(cfg.telegram&&!cfg.botReady)notify(cfg.botError||'Telegram token topildi, lekin webhook avtomatik ulanmagan. Vercel bot sozlamalarini tekshiring.');}
    let authenticated=false;
-   activeTelegram=await waitForTelegram();
-   if(activeTelegram?.initData&&cfg.telegram){const r=await api<{user:User;token:string}>('auth','POST',{mode:'telegram',initData:activeTelegram.initData});saveAuth(r.token);applyUser(r.user,true);authenticated=true;}
+   activeTelegram=await waitForTelegram();if(!alive)return;prepareTelegram();
+   if(activeTelegram?.initData&&cfg.telegram){const r=await api<{user:User;token:string}>('auth','POST',{mode:'telegram',initData:activeTelegram.initData});saveAuth(r.token);applyUser(r.user);authenticated=true;}
    if(!authenticated&&getToken()){try{const r=await api<{user:User}>('me');applyUser(r.user);authenticated=true;}catch(e){if(e instanceof ApiError&&e.status===401)await clearAuth();else throw e;}}
-   if(!authenticated&&cfg.telegram){activeTelegram=await waitForTelegram();if(activeTelegram?.initData){const r=await api<{user:User;token:string}>('auth','POST',{mode:'telegram',initData:activeTelegram.initData});saveAuth(r.token);applyUser(r.user,true);}}
+   if(!authenticated&&cfg.telegram){activeTelegram=await waitForTelegram();if(!alive)return;prepareTelegram();if(activeTelegram?.initData){const r=await api<{user:User;token:string}>('auth','POST',{mode:'telegram',initData:activeTelegram.initData});saveAuth(r.token);applyUser(r.user);}}
   }catch(e){if(e instanceof ApiError&&e.status===401)await clearAuth();else if(alive)notify((e as Error).message);}finally{if(alive)setAuthChecking(false);}};void init();
-  return()=>{alive=false;activeTelegram?.enableVerticalSwipes?.();};
+  return()=>{alive=false;restoreTelegram();};
  },[notify]);
  useEffect(()=>{document.documentElement.dataset.theme=dark?'dark':'light';localStorage.setItem('yolyuk-theme',dark?'dark':'light');},[dark]);
  useEffect(()=>{localStorage.setItem('yolyuk-saved',JSON.stringify(saved));},[saved]);
@@ -92,7 +94,7 @@ function PublicApp(){
  const finishSheetDrag=(e:ReactPointerEvent<HTMLButtonElement>)=>{const delta=e.clientY-drag.current;if(Math.abs(delta)<=35)return;didDrag.current=true;setSnap(s=>Math.max(0,Math.min(2,s+(delta<0?1:-1))));};
  const onCreateAuth=(u:User)=>{setUser(u);closeModal();if(!u.onboarding_complete){setView('profile');notify('Avval telefon va rolingizni tasdiqlang.');}else setModal('create');};
  const showMap=['map','list','saved'].includes(view);
- return <div className="app-shell"><aside className="rail"><button className="brand-mark" aria-label="E-Logistika bosh sahifa" onClick={()=>navigate('list')}><img src="/icon.svg" alt="E-Logistika"/></button><nav><Nav icon={<Package/>} label="E’lonlar" active={view==='list'} onClick={()=>navigate('list')}/><Nav icon={<MapIcon/>} label="Xarita" active={view==='map'} onClick={()=>navigate('map')}/><Nav icon={<Truck/>} label="Reyslarim" active={view==='trips'} onClick={()=>navigate('trips')}/><Nav icon={<Bookmark/>} label="Saqlangan" active={view==='saved'} onClick={()=>navigate('saved')}/><Nav icon={<UserRound/>} label="Profil" active={view==='profile'} onClick={()=>navigate('profile')}/></nav><div className="rail-bottom"><button className="icon-button" aria-label={dark?'Kunduzgi rejim':'Tungi rejim'} onClick={()=>setDark(!dark)}>{dark?<Sun size={21}/>:<Moon size={21}/>}</button><button className="icon-button" aria-label="Loyiha haqida" onClick={()=>setModal('about')}><Info size={21}/></button></div></aside>
+ return <div className="app-shell"><aside className="rail"><button className="brand-mark" aria-label="E-Logistika bosh sahifa" onClick={()=>navigate('map')}><img src="/icon.svg" alt="E-Logistika"/></button><nav><Nav icon={<Package/>} label="E’lonlar" active={view==='list'} onClick={()=>navigate('list')}/><Nav icon={<MapIcon/>} label="Xarita" active={view==='map'} onClick={()=>navigate('map')}/><Nav icon={<Truck/>} label="Reyslarim" active={view==='trips'} onClick={()=>navigate('trips')}/><Nav icon={<Bookmark/>} label="Saqlangan" active={view==='saved'} onClick={()=>navigate('saved')}/><Nav icon={<UserRound/>} label="Profil" active={view==='profile'} onClick={()=>navigate('profile')}/></nav><div className="rail-bottom"><button className="icon-button" aria-label={dark?'Kunduzgi rejim':'Tungi rejim'} onClick={()=>setDark(!dark)}>{dark?<Sun size={21}/>:<Moon size={21}/>}</button><button className="icon-button" aria-label="Loyiha haqida" onClick={()=>setModal('about')}><Info size={21}/></button></div></aside>
  <header className="header"><div className="wordmark"><img src="/icon.svg" alt=""/>E-<span>Logistika</span></div><span className="header-divider"/><p>Yuk va transportni birlashtiruvchi raqamli platforma</p><div className="header-actions"><span className={`connection ${offline?'offline':''}`}><i/>{offline?'Oflayn':demo?'Namuna rejimi':'Har 30 soniyada yangilanadi'}</span><button className="primary" onClick={()=>setModal('create')}><Plus size={18}/> <span>E’lon berish</span></button><button className="avatar" aria-label="Profilni ochish" onClick={()=>navigate('profile')}>{user?user.name.charAt(0):<UserRound size={21}/>}</button></div></header>
  <main className={`main ${showMap?'map-view':'page-view'} ${view==='map'?'dedicated-map':'dedicated-list'}`}>
  {showMap?<>{view==='map'&&<Suspense fallback={<div className="map-loading">Xarita tayyorlanmoqda…</div>}><LogisticsMap items={selected&&!visible.some(i=>i.id===selected.id)?[...visible,selected]:visible} selected={selected} onSelect={select} dark={dark}/></Suspense>}

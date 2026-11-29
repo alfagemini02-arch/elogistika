@@ -1,4 +1,4 @@
-import { cities, distance, type Listing, type Point } from './domain';
+import { cities, distance, type Listing, type Point } from './domain.js';
 // Demonstration data is never inserted into Neon. No real contact details.
 const now=Date.now();
 const examples: [string,string,string,number,number,'cargo'|'truck',number][]=[

@@ -17,9 +17,10 @@ declare module 'dexie' {
 }
 interface ImportMeta {env:Record<string,any>}
 `;
+const server = process.argv.includes('--server');
 const options = {
- target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,moduleResolution:ts.ModuleResolutionKind.Bundler,
- jsx:ts.JsxEmit.ReactJSX,strict:true,skipLibCheck:true,noEmit:true,allowImportingTsExtensions:true,baseUrl:process.cwd(),
+ target:ts.ScriptTarget.ES2022,module:server?ts.ModuleKind.NodeNext:ts.ModuleKind.ESNext,moduleResolution:server?ts.ModuleResolutionKind.NodeNext:ts.ModuleResolutionKind.Bundler,
+ jsx:ts.JsxEmit.ReactJSX,strict:true,skipLibCheck:true,noEmit:true,allowImportingTsExtensions:!server,baseUrl:process.cwd(),
  lib:['lib.es2022.d.ts','lib.dom.d.ts','lib.dom.iterable.d.ts'],typeRoots:[modules+'/@types'],types:['node'],
  paths:{react:[modules+'/@types/react/index.d.ts'],'react/jsx-runtime':[modules+'/@types/react/jsx-runtime.d.ts'],
  'react-dom/client':[modules+'/@types/react-dom/client.d.ts'],'lucide-react':[modules+'/lucide-react/dist/lucide-react.d.ts'],
@@ -28,7 +29,7 @@ const options = {
 const host=ts.createCompilerHost(options);
 const original=host.getSourceFile;
 host.getSourceFile=(file,version,onError,fresh)=>path.resolve(file)===stub?ts.createSourceFile(file,declarations,version,true):original(file,version,onError,fresh);
-const files=['src','api','server'].flatMap(dir=>fs.readdirSync(dir).filter(file=>/\.tsx?$/.test(file)).map(file=>path.resolve(dir,file)));
+const files=(server?['api','server']:['src','api','server']).flatMap(dir=>fs.readdirSync(dir).filter(file=>/\.tsx?$/.test(file)).map(file=>path.resolve(dir,file)));
 const diagnostics=ts.getPreEmitDiagnostics(ts.createProgram([...files,stub],options,host));
 for(const d of diagnostics){
  const location=d.file&&d.start!==undefined?d.file.getLineAndCharacterOfPosition(d.start):null;

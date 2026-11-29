@@ -4,7 +4,7 @@ Yuk egalari, haydovchilar va dispetcherlar uchun xarita asosidagi veb-ilova va T
 
 **Kompyuterga hech narsa o‘rnatishingiz shart emas.** Quyidagi barcha bosqichlarni brauzerda bajarasiz. Vercel kutubxonalarni o‘z serverida o‘rnatadi va loyihani yig‘adi.
 
-**Tekshiruv holati (2026-11-29):** yuk partiyalari, bekatlar, moslik va marshrut javoblari bo‘yicha 12 ta avtomatik test o‘tdi. Mahalliy yordamchi TypeScript tekshiruvida xato aniqlanmadi; u Neon/Dexie uchun vaqtinchalik tur deklaratsiyalaridan foydalanadi. `registry.npmjs.org` DNS xatosi sababli to‘liq o‘rnatish, ishlab chiqarish buildi va brauzer sinovi bajarilmadi. PostgreSQL/PostGIS sinovi ham hali bajarilmadi. `.github/workflows/verify.yml` ushbu tekshiruvlarni GitHub’da bajarishga tayyorlangan.
+**Tekshiruv holati (2026-11-29):** yuk partiyalari, bekatlar, moslik, marshrut va Vercel server modullari bo‘yicha 14 ta avtomatik test o‘tdi. `/api?action=config` va demo `listings` so‘rovlari JavaScriptga aylantirilgan Node ESM muhitida 200 javob qaytarishi tekshirildi. Mahalliy yordamchi TypeScript tekshiruvida xato aniqlanmadi; u Neon/Dexie uchun vaqtinchalik tur deklaratsiyalaridan foydalanadi. `registry.npmjs.org` DNS xatosi sababli to‘liq o‘rnatish, ishlab chiqarish buildi va brauzer sinovi bajarilmadi. PostgreSQL/PostGIS sinovi ham hali bajarilmadi. `.github/workflows/verify.yml` ushbu tekshiruvlarni GitHub’da bajarishga tayyorlangan.
 
 ## 1. Papkada nima bor?
 
@@ -340,7 +340,7 @@ Texnik arxitektura va chegaralar: **ARXITEKTURA.md**.
 ## 2026-11-29 yangilanishini ulash
 
 1. Kodlarni `GITHUB_YUKLASH.cmd` orqali repositoryga yuboring. Yangi `server`, `tests` papkalari va `.github/workflows/verify.yml` ham yuborilsin.
-2. GitHub Actions’da **Verify application** tugashini kuting. U TypeScript/build, 12 ta avtomatik test va alohida PostGIS bazasidagi SQL sinovini bajaradi.
+2. GitHub Actions’da **Verify application** tugashini kuting. U TypeScript/build, 14 ta avtomatik test va alohida PostGIS bazasidagi SQL sinovini bajaradi.
 3. Tekshiruv muvaffaqiyatli tugagach **Neon database** bajarilmagan 005–008 migratsiyalarni qo‘llaydi. Mavjud migratsiyalarni tahrirlamang.
 4. Vercel’da server Router/Geocoder kalitlarini sozlang va migratsiyadan keyin qayta deploy qiling. Shu push uchun Vercel avtomatik deployi bazadan oldin tugashi mumkin; yangi ustunlar yetishmaganda API migratsiya zarurligini bildiradi.
 5. Haqiqiy hisobda kirish, uch bekatli e’lon, qarshi tomon tasdig‘i, yetkazish va admin yopish amallarini sinang.

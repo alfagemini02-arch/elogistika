@@ -4,9 +4,9 @@ import { promisify } from 'node:util';
 import { neon } from '@neondatabase/serverless';
 import { z } from 'zod';
 
-import { listingSchema, pointSchema, profileSchema, matchCargo, listingStops, listingLots, type Point, type User, type Listing } from '../src/domain.ts';
-import { demoListings } from '../src/demo.ts';
-import { road } from '../server/routing.ts';
+import { listingSchema, pointSchema, profileSchema, matchCargo, listingStops, listingLots, type Point, type User, type Listing } from '../src/domain.js';
+import { demoListings } from '../src/demo.js';
+import { road } from '../server/routing.js';
 type AdminActor={id:string;username:string;name:string;super_admin:boolean};
 const phoneSchema=z.string().trim().regex(/^\+998\d{9}$/,'Telefon +998901234567 shaklida bo‘lsin.');
 const passwordSchema=z.string().min(8).max(128);

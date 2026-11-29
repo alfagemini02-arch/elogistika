@@ -44,6 +44,6 @@ export async function flushQueue(user:User){
 export async function queueItems(userId:string){try{return await db.outbox.where('userId').equals(userId).sortBy('created');}catch{return [];}}
 export async function discardQueue(id:string){await db.outbox.delete(id);window.dispatchEvent(new Event('queuechange'));}
 export async function clearAuth(){sessionStorage.removeItem('yolyuk-token');}
-export type TelegramApp={initData:string;ready:()=>void;expand:()=>void;colorScheme?:'dark'|'light';disableVerticalSwipes?:()=>void;enableVerticalSwipes?:()=>void;openTelegramLink?:(url:string)=>void;requestContact?:(cb:(ok:boolean)=>void)=>void;HapticFeedback?:{selectionChanged:()=>void};BackButton?:{show:()=>void;hide:()=>void;onClick:(cb:()=>void)=>void;offClick:(cb:()=>void)=>void}};
+export type TelegramApp={initData:string;isVersionAtLeast?:(version:string)=>boolean;ready:()=>void;expand:()=>void;colorScheme?:'dark'|'light';disableVerticalSwipes?:()=>void;enableVerticalSwipes?:()=>void;openTelegramLink?:(url:string)=>void;requestContact?:(cb:(ok:boolean)=>void)=>void;HapticFeedback?:{selectionChanged:()=>void};BackButton?:{show:()=>void;hide:()=>void;onClick:(cb:()=>void)=>void;offClick:(cb:()=>void)=>void}};
 declare global {interface Window{Telegram?:{WebApp?:TelegramApp}}}
 export function telegram(){return window.Telegram?.WebApp;}

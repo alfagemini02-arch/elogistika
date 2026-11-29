@@ -64,7 +64,7 @@ Feed keshi filtr bo‘yicha ajratilgan. Holat/GPS oflayn navbati user ID bo‘yi
 
 ## Tekshiruv va chiqarish
 
-12 ta mahalliy avtomatik test o‘tdi. Yordamchi TypeScript tekshiruvi xatosiz, lekin Neon va Dexie haqiqiy turlari o‘rniga stub deklaratsiyalari bor. DNS cheklovi sababli yangi npm paketlari o‘rnatilmadi; to‘liq build/brauzer va haqiqiy PostgreSQL/PostGIS sinovi bajarilmadi. Production’ga hech narsa chiqarilmadi.
+14 ta mahalliy avtomatik test o‘tdi. Ularning ikkitasi server fayllarini Vercelga o‘xshash JavaScript ESM holatiga aylantirib, lokal importlarning mavjudligini hamda `config` va demo `listings` endpointlari yuklanishini tekshiradi. Yordamchi TypeScript tekshiruvi xatosiz, lekin Neon va Dexie haqiqiy turlari o‘rniga stub deklaratsiyalari bor. DNS cheklovi sababli yangi npm paketlari o‘rnatilmadi; to‘liq build/brauzer va haqiqiy PostgreSQL/PostGIS sinovi bajarilmadi. Production’ga hech narsa chiqarilmadi.
 
 `Verify application` workflow paketlar o‘rnatilishi, test, build, toza PostGIS bazasida barcha migratsiyalar va `tests/booking-regression.sql`ni tekshiradi. `Neon database` main’dagi shu tekshiruv muvaffaqiyatidan keyin migratsiya qiladi. Vercel alohida ulangan bo‘lsa uning avtomatik deployi bilan migratsiya vaqtini muvofiqlashtirish kerak.
 

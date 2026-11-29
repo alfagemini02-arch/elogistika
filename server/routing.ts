@@ -1,4 +1,4 @@
-import { distance, type Point } from '../src/domain.ts';
+import { distance, type Point } from '../src/domain.js';
 
 export type RouteResult = { route:Point[]; route_kind:'road'|'approximate'; distance_km:number };
 const coordinate=(p:unknown):p is Point=>Array.isArray(p)&&p.length===2&&p.every(n=>typeof n==='number'&&Number.isFinite(n))&&Math.abs(p[0])<=90&&Math.abs(p[1])<=180;
