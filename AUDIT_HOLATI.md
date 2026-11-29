@@ -1,6 +1,6 @@
 # Audit tuzatishlari — davom ettirish holati
 
-Sana: 2026-11-29. Ish mavjud loyiha papkasida davom ettirildi. GitHub/Vercel/Neon production o‘zgartirilmadi.
+Sana: 2026-11-30. Ish mavjud loyiha papkasida davom ettirildi. GitHub/Vercel/Neon production o'zgartirilmadi.
 
 ## Kodga kiritildi
 
@@ -17,6 +17,8 @@ Sana: 2026-11-29. Ish mavjud loyiha papkasida davom ettirildi. GitHub/Vercel/Neo
 - Vercel logidagi `ERR_MODULE_NOT_FOUND: /var/task/src/domain.ts` xatosi tuzatildi: serverning barcha mahalliy runtime importlari `.js` manzillariga o‘tkazildi va alohida NodeNext tekshiruvi qo‘shildi.
 - Bosh sahifa xarita holatida ochiladi. Telegram profilini yakunlagan foydalanuvchi ham avtomatik ravishda profil sahifasiga o‘tkazilmaydi.
 - Telegram 6.0 da qo‘llanmaydigan vertikal swipe chaqiruvi olib tashlandi; u faqat Mini App 7.7+ bo‘lsa ishlaydi.
+- To‘g‘ri chiziqli marshrut fallbacki yangi e’lonlarda taqiqlandi. Marshrut muharriri Yandex `driving` yo‘lini avtomatik ko‘rsatadi, har ikki nuqta orasiga oraliq bekat qo‘shadi; server yo‘l marshrutini ololmasa e’lon saqlanmaydi.
+- Noto'g'ri avtomatik yo'lni tuzatish uchun bekatdan alohida yo'nalish nuqtalari qo'shildi. Foydalanuvchi bekatlar oralig'ini tanlaydi va kerakli yo'l ustiga bosadi; nuqta xaritada ko'chiriladi yoki o'chiriladi, lekin yuk ortish/tushirish hamda sig'im hisobiga kirmaydi. `009_route_guides.sql` ularni saqlaydi.
 
 ## Bajarilgan tekshiruv
 
@@ -26,6 +28,7 @@ Sana: 2026-11-29. Ish mavjud loyiha papkasida davom ettirildi. GitHub/Vercel/Neo
 - `node scripts/check-local.cjs`: 0 diagnostika. Bu yordamchi tekshiruv; Neon/Dexie uchun stub deklaratsiyalari bor, to‘liq dependency/build tekshiruvi emas.
 - `npm run build`: mahalliy paketlar o‘rnatilmagani sababli `tsc is not recognized` xatosi bilan to‘xtadi; build tayyorlanmadi.
 - `npm install --ignore-scripts --no-audit --no-fund --fetch-retries=0 --fetch-timeout=20000`: `ENOTFOUND registry.npmjs.org`. Paket o‘rnatish va lockfile yaratish amalga oshmadi.
+- Yo'nalish nuqtalari uchun yangi 15-test yozildi. Joriy bosqichda `node_modules/typescript` yo'qligi sababli to'liq test qayta ishga tushmadi; server `.ts` fayllari Node 24 sintaksis tekshiruvidan, TSX/CSS esa statik juftlik va UTF-8 tekshiruvidan o'tdi.
 
 ## Bajarilmagan tekshiruvlar
 
@@ -37,7 +40,7 @@ To‘liq `npm run build`, brauzerda ishlash, PostgreSQL/PostGIS migratsiya va tr
 
 1. Internet ishlaydigan muhitda paketlarni o‘rnating, test va buildni bajaring; lockfile’ni saqlang.
 2. Yangi fayllar bilan kodni repositoryga yuboring; `Verify application` natijasini tekshiring.
-3. `Neon database` orqali bajarilmagan 005–008 migratsiyalar qo‘llansin. Eski 001–007 fayllar o‘zgartirilmagan.
+3. `Neon database` orqali bajarilmagan 005-009 migratsiyalar qo'llansin. Eski 001-008 fayllar o'zgartirilmagan.
 4. Vercel’da `YANDEX_ROUTER_API_KEY` va `YANDEX_GEOCODER_API_KEY` server o‘zgaruvchilarini kiriting. `VITE_YANDEX_MAPS_API_KEY` brauzer xaritasi uchun qoladi.
 5. Migratsiyadan keyin Vercel qayta deployi va haqiqiy hisoblarda yakuniy sinov kerak.
 

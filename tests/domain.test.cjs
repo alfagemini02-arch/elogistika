@@ -18,8 +18,8 @@ require.extensions['.ts']=(module,filename)=>{
  const output=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}});
  module._compile(output.outputText,filename);
 };
-const {listingSchema,listingStops,listingLots,lotPeak,matchCargo}=require('../src/domain.ts');
-const {road,parseRoadResponse}=require('../server/routing.ts');
+const {listingSchema,listingStops,listingRoutePoints,listingLots,lotPeak,matchCargo}=require('../src/domain.ts');
+const {road,requiredRoad,parseRoadResponse}=require('../server/routing.ts');
 const stops=[{label:'A ombor',point:[65,40],note:''},{label:'B ombor',point:[66,40],note:''},{label:'C ombor',point:[67,40],note:''}];
 const lot=(pickup_stop,dropoff_stop,weight=8,volume=10,length=3)=>({title:'Mahsulot',pickup_stop,dropoff_stop,weight,volume,length});
 const input={id:'00000000-0000-4000-8000-000000000001',kind:'cargo',title:'Sinov yuki',origin:stops[0].label,destination:stops[2].label,pickup:stops[0].point,dropoff:stops[2].point,stops,
@@ -49,6 +49,13 @@ test('legacy cargo uses one lot and two endpoint stops without data loss',()=>{
  assert.equal(listingSchema.safeParse(legacy).success,true);
  assert.equal(listingStops(legacy).length,2);
  assert.deepEqual(listingLots(legacy),[{...lot(0,1),title:input.title}]);
+});
+test('route guide points change the road path without becoming cargo stops',()=>{
+ const guides=[{segment:0,point:[65.4,40.2]},{segment:1,point:[66.6,40.2]}];
+ assert.deepEqual(listingRoutePoints({...input,route_guides:guides}),[stops[0].point,guides[0].point,stops[1].point,guides[1].point,stops[2].point]);
+ assert.equal(listingStops({...input,route_guides:guides}).length,3);
+ assert.equal(listingSchema.safeParse({...input,route_guides:guides}).success,true);
+ assert.equal(listingSchema.safeParse({...input,route_guides:[{segment:2,point:[66.6,40.2]}]}).success,false);
 });
 const listing={...input,owner_id:'shipper',status:'active',expires_at:new Date(Date.now()+86400000).toISOString(),position:stops[0].point,route:stops.map(s=>s.point),free_weight:8,free_volume:10,free_length:3};
 const truck={...listing,kind:'truck',owner_id:'driver',weight:20,volume:60,length:13,free_weight:0,free_volume:0,free_length:0};
@@ -80,4 +87,9 @@ test('missing key, provider failure and network errors preserve every waypoint',
   const result=await road(points,'test-key',fetcher);assert.equal(result.route_kind,'approximate');assert.deepEqual(result.route,points);
  }
  const result=await road(points,'',async()=>{throw new Error('must not call');});assert.equal(result.route_kind,'approximate');
+});
+test('new listings reject a straight-line fallback when road routing is unavailable',async()=>{
+ await assert.rejects(()=>requiredRoad(stops.map(s=>s.point),'',async()=>{throw new Error('must not call');}),error=>error.code==='ROUTING_UNAVAILABLE');
+ const result=await requiredRoad(stops.map(s=>s.point),'test-key',async()=>({ok:true,json:async()=>data}));
+ assert.equal(result.route_kind,'road');assert.equal(result.distance_km,170);
 });

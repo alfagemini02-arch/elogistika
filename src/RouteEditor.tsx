@@ -1,100 +1,157 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
+import { ArrowDown, ArrowUp, Check, LocateFixed, MapPin, Plus, Route, Search, Trash2, Waypoints } from 'lucide-react';
 import { api } from './client';
-import { loadYandexMaps } from './Map';
-import { cities, distance, pointSchema, type Point, type Stop } from './domain';
+import { buildDrivingRoute, loadYandexMaps, routeBounds, type YandexApi } from './Map';
+import { cities, distance, pointSchema, routePointsFromStops, type Point, type RouteGuide, type Stop } from './domain';
 export type { Stop } from './domain';
 
+type RoutePreview={route:Point[];route_kind:'road';distance_km:number};
+type EditMode='stops'|'guides';
+type Props={
+ stops:Stop[];
+ onChange:(stops:Stop[])=>void;
+ guides:RouteGuide[];
+ onGuidesChange:(guides:RouteGuide[])=>void;
+ demo?:boolean;
+ onReadyChange?:(ready:boolean)=>void;
+};
 
-export default function RouteEditor({stops,onChange,demo=false}:{stops:Stop[];onChange:(stops:Stop[])=>void;demo?:boolean}){
- const [active,setActive]=useState(0);
- const [query,setQuery]=useState('');
- const [results,setResults]=useState<Stop[]>([]);
- const [error,setError]=useState('');
- const [busy,setBusy]=useState(false);
- const [preview,setPreview]=useState<{route:Point[];route_kind:string;distance_km:number}|null>(null);
- const root=useRef<HTMLDivElement>(null);
- const map=useRef<any>(null);
- const sdk=useRef<any>(null);
- const entities=useRef<any[]>([]);
- const latest=useRef({stops,active,onChange});
- latest.current={stops,active,onChange};
- const [ready,setReady]=useState(false);
- const revision=useRef(0);
- useEffect(()=>{revision.current++;setPreview(null);setResults([]);},[stops]);
- const activeRef=useRef(active);activeRef.current=active;
+export default function RouteEditor({stops,onChange,guides,onGuidesChange,demo=false,onReadyChange}:Props){
+ const [active,setActive]=useState(0),[query,setQuery]=useState(''),[results,setResults]=useState<Stop[]>([]);
+ const [error,setError]=useState(''),[routeError,setRouteError]=useState(''),[busy,setBusy]=useState(false),[routing,setRouting]=useState(false);
+ const [preview,setPreview]=useState<RoutePreview|null>(null),[ready,setReady]=useState(false);
+ const [mode,setMode]=useState<EditMode>('stops'),[guideSegment,setGuideSegment]=useState(0),[editingGuide,setEditingGuide]=useState<number|null>(null);
+ const root=useRef<HTMLDivElement>(null),map=useRef<any>(null),sdk=useRef<YandexApi|null>(null),entities=useRef<any[]>([]);
+ const latest=useRef({stops,guides,active,mode,guideSegment,editingGuide,onChange,onGuidesChange});
+ latest.current={stops,guides,active,mode,guideSegment,editingGuide,onChange,onGuidesChange};
+ const revision=useRef(0),activeRef=useRef(active);activeRef.current=active;
+ const pointKey=routePointsFromStops(stops,guides).map(point=>point.join(',')).join('|');
+
  function choose(point:Point,label?:string,index=latest.current.active){
   if(!pointSchema.safeParse(point).success){setError('Tanlangan nuqta xizmat hududidan tashqarida.');return;}
   const current=latest.current;
-  const target=index;
-  current.onChange(current.stops.map((stop,index)=>index===target?{...stop,point,label:label||stop.label}:stop));
+  if(current.mode==='guides'){
+   if(current.editingGuide==null&&current.guides.length>=20){setError("Yo'lni burish nuqtalari 20 tadan oshmasin.");return;}
+   const next=current.editingGuide==null
+    ?[...current.guides,{point,segment:current.guideSegment}]
+    :current.guides.map((guide,i)=>i===current.editingGuide?{point,segment:current.guideSegment}:guide);
+   const routePoints=routePointsFromStops(current.stops,next);
+   if(routePoints.slice(1).some((candidate,i)=>distance(routePoints[i],candidate)<.05)){setError('Yo‘nalish nuqtasini qo‘shni nuqtadan kamida 50 metr uzoqroq belgilang.');return;}
+   latest.current.guides=next;latest.current.editingGuide=null;current.onGuidesChange(next);setEditingGuide(null);setError('');return;
+  }
+  current.onChange(current.stops.map((stop,i)=>i===index?{...stop,point,label:label||stop.label}:stop));setError('');
  }
+ function focusStop(index:number){setMode('stops');setEditingGuide(null);setActive(index);map.current?.update({location:{center:latest.current.stops[index].point,zoom:13,duration:350}});}
+ function insertAfter(index:number){
+  if(stops.length>=12)return;
+  const before=stops[index],after=stops[index+1];if(!before||!after)return;
+  const point:Point=[(before.point[0]+after.point[0])/2,(before.point[1]+after.point[1])/2];
+  onChange([...stops.slice(0,index+1),{label:'Oraliq bekat',point,note:''},...stops.slice(index+1)]);
+  setMode('stops');setEditingGuide(null);setActive(index+1);map.current?.update({location:{center:point,zoom:10,duration:350}});
+ }
+ function move(index:number,delta:number){const next=[...stops];[next[index],next[index+delta]]=[next[index+delta],next[index]];onChange(next);setMode('stops');setEditingGuide(null);setActive(index+delta);}
+ function remove(index:number){const next=stops.filter((_,i)=>i!==index);onChange(next);setMode('stops');setEditingGuide(null);setActive(Math.max(0,Math.min(index,next.length-1)));}
+ function startGuideMode(segment=guideSegment){setGuideSegment(Math.max(0,Math.min(segment,stops.length-2)));setEditingGuide(null);setMode('guides');setResults([]);setError('');}
+ function editGuide(index:number){const guide=guides[index];if(!guide)return;setGuideSegment(guide.segment);setEditingGuide(index);setMode('guides');setError('');map.current?.update({location:{center:guide.point,zoom:14,duration:350}});}
+ function removeGuide(index:number){onGuidesChange(guides.filter((_,i)=>i!==index));if(editingGuide===index)setEditingGuide(null);}
+ function segmentLabel(segment:number){return `${stops[segment]?.label||segment+1} → ${stops[segment+1]?.label||segment+2}`;}
+ async function calculate(silent=false){
+  const version=revision.current,points=routePointsFromStops(latest.current.stops,latest.current.guides);
+  setRouting(true);setRouteError('');onReadyChange?.(false);
+  try{
+   let result:RoutePreview;
+   try{
+    if(!sdk.current)throw new Error('Xarita tayyor emas.');
+    const client=await buildDrivingRoute(sdk.current,points);
+    result={route:client.route,route_kind:'road',distance_km:client.distance_km};
+   }catch(clientError){
+    if(demo)throw clientError;
+    const server=await api<{route:Point[];route_kind:string;distance_km:number}>('route-preview','POST',{points});
+    if(server.route_kind!=='road'||server.route.length<2)throw new Error('Server avtomobil marshrutini qaytarmadi.');
+    result={route:server.route,route_kind:'road',distance_km:server.distance_km};
+   }
+   if(version!==revision.current)return;
+   setPreview(result);onReadyChange?.(true);
+   map.current?.update({location:{bounds:routeBounds(result.route),duration:500,easing:'ease-in-out'}});
+  }catch(e){
+   if(version!==revision.current)return;
+   setPreview(null);onReadyChange?.(false);
+   setRouteError(silent?'Marshrutni avtomatik hisoblab bo‘lmadi. «Qayta hisoblash»ni bosing yoki nuqtalarni yo‘lga yaqinroq belgilang.':(e as Error).message);
+  }finally{if(version===revision.current)setRouting(false);}
+ }
+
  useEffect(()=>{
-  let alive=true;
-  const key=String(import.meta.env.VITE_YANDEX_MAPS_API_KEY||'');
+  let alive=true;const key=String(import.meta.env.VITE_YANDEX_MAPS_API_KEY||'').trim();
   if(!key){setError('Xarita kaliti sozlanmagan.');return;}
-  loadYandexMaps(key).then(api=>{
-   if(!alive||!root.current)return;
-   sdk.current=api;
-   map.current=new api.YMap(root.current,{location:{center:latest.current.stops[0].point,zoom:9}},[
-    new api.YMapDefaultSchemeLayer({}),new api.YMapDefaultFeaturesLayer({}),
-    new api.YMapListener({layer:'any',onClick:(_object:unknown,event:{coordinates:Point})=>choose(event.coordinates)})
-   ]);
-   setReady(true);
+  loadYandexMaps(key).then(ymaps=>{
+   if(!alive||!root.current)return;sdk.current=ymaps;
+   map.current=new ymaps.YMap(root.current,{location:{center:latest.current.stops[0].point,zoom:9}},[
+    new ymaps.YMapDefaultSchemeLayer({}),new ymaps.YMapDefaultFeaturesLayer({}),
+    new ymaps.YMapListener({layer:'any',onClick:(_object:unknown,event:{coordinates:Point})=>choose(event.coordinates)})
+   ]);setReady(true);
   }).catch(e=>{if(alive)setError(e.message);});
-  return()=>{alive=false;revision.current++;entities.current=[];setReady(false);map.current?.destroy?.();map.current=null;};
+  return()=>{alive=false;revision.current++;entities.current=[];setReady(false);map.current?.destroy?.();map.current=null;sdk.current=null;};
  },[]);
  useEffect(()=>{
-  if(!ready||!map.current)return;
-  const instance=map.current,api=sdk.current;
-  entities.current.forEach(entity=>instance.removeChild(entity));
-  entities.current=[];
+  revision.current++;setPreview(null);setResults([]);setRouteError('');onReadyChange?.(false);
+  if(!ready)return;const timer=setTimeout(()=>void calculate(true),650);return()=>clearTimeout(timer);
+ },[pointKey,ready]);
+ useEffect(()=>{if(active>=stops.length)setActive(Math.max(0,stops.length-1));if(guideSegment>=stops.length-1)setGuideSegment(Math.max(0,stops.length-2));},[stops.length]);
+ useEffect(()=>{
+  if(!ready||!map.current||!sdk.current)return;
+  const instance=map.current,ymaps=sdk.current;entities.current.forEach(entity=>instance.removeChild(entity));entities.current=[];
+  if(preview){const line=new ymaps.YMapFeature({id:'route-editor-road',geometry:{type:'LineString',coordinates:preview.route},style:{stroke:[{color:'rgba(255,255,255,.95)',width:9},{color:'#0967d8',width:5}],simplificationRate:0}});instance.addChild(line);entities.current.push(line);}
   stops.forEach((stop,index)=>{
-   const button=document.createElement('button');
-   button.type='button';button.className='route-stop-marker'+(index===active?' selected':'');
-   button.textContent=String(index+1);button.onclick=(event)=>{event.stopPropagation();setActive(index);};
-   const marker=new api.YMapMarker({coordinates:stop.point},button);
-   instance.addChild(marker);entities.current.push(marker);
+   const button=document.createElement('button');button.type='button';button.className='route-stop-marker'+(mode==='stops'&&index===active?' selected':'');
+   button.textContent=String(index+1);button.setAttribute('aria-label',String(index+1)+'-bekatni tanlash');button.onclick=event=>{event.stopPropagation();focusStop(index);};
+   const marker=new ymaps.YMapMarker({coordinates:stop.point,zIndex:mode==='stops'&&index===active?2300:1900},button);instance.addChild(marker);entities.current.push(marker);
   });
-  const line=new api.YMapFeature({geometry:{type:'LineString',coordinates:preview?.route||stops.map(stop=>stop.point)},style:{stroke:[{color:'#0967d8',width:4,...(preview?.route_kind!=='road'?{dash:[8,6]}:{})}]}});
-  instance.addChild(line);entities.current.push(line);
- },[stops,active,ready,preview]);
-
+  guides.forEach((guide,index)=>{
+   const button=document.createElement('button');button.type='button';button.className='route-guide-marker'+(mode==='guides'&&index===editingGuide?' selected':'');
+   button.textContent='•';button.setAttribute('aria-label',String(index+1)+'-yo‘nalish nuqtasini tahrirlash');button.onclick=event=>{event.stopPropagation();editGuide(index);};
+   const marker=new ymaps.YMapMarker({coordinates:guide.point,zIndex:mode==='guides'&&index===editingGuide?2250:1850},button);instance.addChild(marker);entities.current.push(marker);
+  });
+ },[pointKey,active,editingGuide,mode,ready,preview]);
  async function search(){
   setBusy(true);setError('');
   try{if(demo)throw new Error('Demo rejimida shahar ro‘yxati yoki xaritadan foydalaning.');const response=await api<{items:Stop[]}>('geocode','GET',undefined,{q:query});setResults(response.items);if(!response.items.length)setError('Manzil topilmadi. Xaritadan tanlang.');}
   catch(e){setError((e as Error).message);}finally{setBusy(false);}
  }
  function locate(){
-  setError('');
-  if(!navigator.geolocation){setError('Joylashuvni aniqlash mavjud emas.');return;}
+  setError('');if(!navigator.geolocation){setError('Joylashuvni aniqlash mavjud emas.');return;}
   const target=active,version=revision.current;
   navigator.geolocation.getCurrentPosition(position=>{
-   if(version!==revision.current||target!==activeRef.current)return;
-   const point:Point=[position.coords.longitude,position.coords.latitude];
-   choose(point,undefined,target);map.current?.update({location:{center:point,zoom:15}});
+   if(version!==revision.current||mode==='stops'&&target!==activeRef.current)return;
+   const point:Point=[position.coords.longitude,position.coords.latitude];choose(point,undefined,target);map.current?.update({location:{center:point,zoom:15,duration:350}});
   },()=>setError('GPS olinmadi. Ruxsatni tekshiring yoki xaritadan tanlang.'),{enableHighAccuracy:true,timeout:15000});
  }
- function move(index:number,delta:number){
-  const next=[...stops];[next[index],next[index+delta]]=[next[index+delta],next[index]];
-  onChange(next);setActive(index+delta);
- }
+
  return <section className="route-editor">
-  <label className="field"><span>{active+1}-bekat uchun shahar</span><select value="" onChange={e=>{if(e.target.value){choose(cities[e.target.value],e.target.value);map.current?.update({location:{center:cities[e.target.value],zoom:12}});}}}><option value="">Shaharni tanlash</option>{Object.keys(cities).map(city=><option key={city}>{city}</option>)}</select><small>Shahar tanlang, so‘ng xaritada aniq manzilni belgilang.</small></label>
-  <div className="route-stop-list">{stops.map((stop,index)=><div className={index===active?'route-stop active':'route-stop'} key={index}>
-   <button type="button" onClick={()=>{setActive(index);map.current?.update({location:{center:stop.point,zoom:13}});}}>{index+1}</button>
-   <input aria-label={`Bekat ${index+1} manzili`} required minLength={2} maxLength={100} value={stop.label} onChange={e=>onChange(stops.map((s,i)=>i===index?{...s,label:e.target.value}:s))}/>
-   <button type="button" disabled={index===0} onClick={()=>move(index,-1)} aria-label="Bekatni yuqoriga">↑</button>
-   <button type="button" disabled={index===stops.length-1} onClick={()=>move(index,1)} aria-label="Bekatni pastga">↓</button>
-   {stops.length>2&&<button type="button" onClick={()=>{onChange(stops.filter((_,i)=>i!==index));setActive(0);}} aria-label="Bekatni olib tashlash">×</button>}
-  </div>)}</div>
-  <button type="button" className="secondary" disabled={stops.length>=12} onClick={()=>{onChange([...stops.slice(0,-1),{label:'Oraliq bekat',point:stops[active].point,note:''},stops[stops.length-1]]);setActive(stops.length-1);}}>＋ Oraliq bekat</button>
-  <p>{active+1}-bekat uchun xaritada kerakli joyni bosing. Manzil nomini tekshiring.</p>
-  <div className="route-search"><input aria-label="Manzil qidirish" placeholder="Shahar, ko‘cha yoki ombor" value={query} onChange={e=>setQuery(e.target.value)}/><button type="button" className="secondary" disabled={busy||query.trim().length<2} onClick={()=>void search()}>Qidirish</button><button type="button" className="secondary" onClick={locate}>Mening joyim</button></div>
-  {results.map((result,index)=><button type="button" className="address-result" key={index} onClick={()=>{choose(result.point,result.label);setResults([]);map.current?.update({location:{center:result.point,zoom:15}});}}>{result.label}</button>)}
-  <div className="route-picker-map" ref={root}/>
-  <label className="field"><span>Darvoza va mo‘ljal</span><input maxLength={300} value={stops[active]?.note||''} onChange={e=>onChange(stops.map((s,i)=>i===active?{...s,note:e.target.value}:s))}/></label>
-  <button type="button" className="secondary" disabled={busy} onClick={async()=>{setBusy(true);setError('');try{const version=revision.current,points=stops.map(stop=>stop.point);const result=demo?{route:points,route_kind:'approximate',distance_km:Math.round(points.slice(1).reduce((sum,p,i)=>sum+distance(points[i],p),0))}:await api<{route:Point[];route_kind:string;distance_km:number}>('route-preview','POST',{points});if(version===revision.current)setPreview(result);}catch(e){setError((e as Error).message);}finally{setBusy(false);}}}>Marshrutni hisoblash</button>
-  {preview&&<p>{preview.distance_km} km · {preview.route_kind==='road'?'Avtomobil yo‘li':'Taxminiy yo‘nalish'}</p>}
+  <div className="route-editor-intro"><Route/><div><strong>Avtomobil marshruti</strong><p>Ko‘k chiziq Yandex tomonidan avtomobil yo‘llari bo‘ylab chiziladi. Noto‘g‘ri yo‘l tanlansa, uni xaritada oson burishingiz mumkin.</p></div></div>
+  <div className="route-edit-switch"><button type="button" className={mode==='stops'?'active':''} onClick={()=>{setMode('stops');setEditingGuide(null);}}><MapPin/> Bekatlar</button><button type="button" className={mode==='guides'?'active':''} onClick={()=>startGuideMode()}><Waypoints/> Yo‘lni o‘zgartirish</button></div>
+  {mode==='stops'?<>
+   <label className="field"><span>{active+1}-bekat uchun shahar</span><select value="" onChange={e=>{if(e.target.value){choose(cities[e.target.value],e.target.value);map.current?.update({location:{center:cities[e.target.value],zoom:12,duration:350}});}}}><option value="">Shaharni tanlash</option>{Object.keys(cities).map(city=><option key={city}>{city}</option>)}</select><small>Shaharni tanlang, keyin xaritada aniq joyni bosing.</small></label>
+   <div className="route-stop-list">{stops.map((stop,index)=><Fragment key={index}>
+    <div className={index===active?'route-stop active':'route-stop'}>
+     <button type="button" className="route-stop-number" onClick={()=>focusStop(index)} aria-label={String(index+1)+'-bekatni xaritada ko‘rsatish'}>{index+1}</button>
+     <div className="route-stop-copy"><input aria-label={'Bekat '+String(index+1)+' manzili'} required minLength={2} maxLength={100} value={stop.label} onFocus={()=>focusStop(index)} onChange={e=>onChange(stops.map((s,i)=>i===index?{...s,label:e.target.value}:s))}/><small>{index===0?'Jo‘nash':index===stops.length-1?'Manzil':'Oraliq bekat'}</small></div>
+     <div className="route-stop-actions"><button type="button" disabled={index===0} onClick={()=>move(index,-1)} aria-label="Bekatni yuqoriga"><ArrowUp/></button><button type="button" disabled={index===stops.length-1} onClick={()=>move(index,1)} aria-label="Bekatni pastga"><ArrowDown/></button>{stops.length>2&&<button type="button" className="danger" onClick={()=>remove(index)} aria-label="Bekatni olib tashlash"><Trash2/></button>}</div>
+    </div>
+    {index<stops.length-1&&<button type="button" className="route-insert" disabled={stops.length>=12} onClick={()=>insertAfter(index)}><Plus/> Shu ikki bekat orasiga bekat qo‘shish</button>}
+   </Fragment>)}</div>
+   <p className="route-help"><MapPin/> Tahrir qilinadigan bekatni tanlang va xaritada kerakli joyni bosing.</p>
+  </>:<div className="route-guide-panel">
+   <div className="route-guide-head"><div><strong>Marshrutni kerakli yo‘ldan o‘tkazing</strong><p>Qaysi ikki bekat oralig‘ini o‘zgartirishni tanlang, so‘ng xaritada mashina o‘tishi kerak bo‘lgan yo‘l ustiga bosing.</p></div><button type="button" className="secondary small" onClick={()=>{setMode('stops');setEditingGuide(null);}}><Check/> Tayyor</button></div>
+   <label className="field"><span>O‘zgartiriladigan yo‘l qismi</span><select value={guideSegment} onChange={e=>{setGuideSegment(Number(e.target.value));setEditingGuide(null);}}>{stops.slice(0,-1).map((_,index)=><option key={index} value={index}>{segmentLabel(index)}</option>)}</select></label>
+   <div className="route-guide-tip"><Waypoints/><span>{editingGuide==null?'Xaritada kerakli avtomobil yo‘li ustiga bosing. Bir nechta nuqta qo‘shish mumkin.':'Tanlangan nuqtaning yangi joyini xaritada bosing.'}</span></div>
+   {guides.length>0&&<div className="route-guide-list">{guides.map((guide,index)=><div className={index===editingGuide?'route-guide-item active':'route-guide-item'} key={`${guide.segment}-${index}`}><button type="button" onClick={()=>editGuide(index)}><i>◆</i><span><strong>Yo‘nalish nuqtasi {index+1}</strong><small>{segmentLabel(guide.segment)}</small></span></button><button type="button" className="danger" aria-label="Yo‘nalish nuqtasini o‘chirish" onClick={()=>removeGuide(index)}><Trash2/></button></div>)}</div>}
+  </div>}
+  <div className="route-search"><label><Search/><input aria-label="Manzil qidirish" placeholder={mode==='guides'?'Yo‘l yoki joyni qidirish':'Shahar, ko‘cha yoki ombor'} value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();if(query.trim().length>=2)void search();}}}/></label><button type="button" className="secondary" disabled={busy||query.trim().length<2} onClick={()=>void search()}>{busy?'Qidirilmoqda':'Qidirish'}</button><button type="button" className="secondary" onClick={locate}><LocateFixed/> Mening joyim</button></div>
+  {results.length>0&&<div className="address-results">{results.map((result,index)=><button type="button" className="address-result" key={index} onClick={()=>{choose(result.point,result.label);setResults([]);map.current?.update({location:{center:result.point,zoom:15,duration:350}});}}><MapPin/>{result.label}</button>)}</div>}
+  <div className={`route-picker-wrap ${mode==='guides'?'guide-mode':''}`}><div className="route-picker-map" ref={root}/>{mode==='guides'&&<div className="route-map-instruction"><Waypoints/> Kerakli yo‘l ustiga bosing</div>}{routing&&<div className="route-calculating" role="status"><span/> Avtomobil yo‘li hisoblanmoqda…</div>}</div>
+  {mode==='stops'&&<label className="field"><span>Darvoza va mo‘ljal</span><input maxLength={300} placeholder="Masalan, 2-darvoza, ombor yonida" value={stops[active]?.note||''} onChange={e=>onChange(stops.map((s,i)=>i===active?{...s,note:e.target.value}:s))}/></label>}
+  <div className={preview?'route-result ready':'route-result'}><Route/><div><strong>{preview?String(preview.distance_km)+' km · avtomobil yo‘li':routing?'Marshrut hisoblanmoqda':'Marshrut tayyor emas'}</strong><small>{preview?`Yandex avtomobil yo‘llari bo‘yicha hisoblandi${guides.length?` · ${guides.length} ta yo‘nalish nuqtasi`:''}.`:'Nuqtalarni belgilang yoki qayta hisoblang.'}</small></div><button type="button" className="secondary small" disabled={routing} onClick={()=>void calculate()}>{routing?'Kutilmoqda':'Qayta hisoblash'}</button></div>
+  {routeError&&<div className="form-error" role="alert">{routeError}</div>}
   {error&&<div className="form-error" role="alert">{error}</div>}
  </section>;
 }

@@ -1,6 +1,7 @@
 import { distance, type Point } from '../src/domain.js';
 
 export type RouteResult = { route:Point[]; route_kind:'road'|'approximate'; distance_km:number };
+export class RoutingUnavailableError extends Error { readonly code='ROUTING_UNAVAILABLE'; constructor(){super('ROUTING_UNAVAILABLE');} }
 const coordinate=(p:unknown):p is Point=>Array.isArray(p)&&p.length===2&&p.every(n=>typeof n==='number'&&Number.isFinite(n))&&Math.abs(p[0])<=90&&Math.abs(p[1])<=180;
 
 // Router API returns [latitude, longitude]; the application stores [longitude, latitude].
@@ -38,4 +39,10 @@ export async function road(points:Point[],key=process.env.YANDEX_ROUTER_API_KEY,
     if(!response.ok)return fallback;
     return parseRoadResponse(await response.json(),points)||fallback;
   }catch{return fallback;}
+}
+
+export async function requiredRoad(points:Point[],key=process.env.YANDEX_ROUTER_API_KEY,request:typeof fetch=fetch):Promise<RouteResult>{
+ const result=await road(points,key,request);
+ if(result.route_kind!=='road')throw new RoutingUnavailableError();
+ return result;
 }

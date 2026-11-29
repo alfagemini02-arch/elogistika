@@ -189,7 +189,7 @@ Telegram orqali birinchi marta ro‘yxatdan o‘tgan foydalanuvchi profilini yak
 
 E’lon shaklida avval bekat raqamini, so‘ng shaharni tanlang; xaritada aniq nuqtani belgilang yoki GPS tugmasidan foydalaning. Shahar tanlovi bekat koordinatasini ham yangilaydi. Darvoza va mo‘ljalni alohida yozish mumkin. 2–12 ta bekat tartib bilan saqlanadi. Bekat o‘chirilsa yoki tartibi o‘zgarsa, yuk partiyalarining ortish/tushirish bekatlarini tekshiring.
 
-Server barcha bekatlar orqali marshrut hisoblaydi va bazaga saqlaydi. Xarita va dogruz qidiruvi bir xil geometriyadan foydalanadi. Router sozlanmasa yoki javob bermasa, barcha bekatlarni birlashtirgan taxminiy chiziq saqlanadi va ekranda ko‘rsatiladi. Geocoder ishlamasa shahar, xarita va GPS tanlovi qoladi. Router hozir `driving` rejimida: yuk mashinasi gabariti va yo‘l cheklovlarini tasdiqlamaydi.
+Marshrut muharriri har ikki nuqta orasiga oraliq bekat qo'shish, bekatlarni tartiblash va xaritada aniq joyni tanlash imkonini beradi. Avtomatik yo'l noto'g'ri bo'lsa, **Yo'lni o'zgartirish** rejimida kerakli bekatlar oralig'ini tanlang va mashina o'tishi kerak bo'lgan yo'l ustiga bosing. Bu yo'nalish nuqtasi bekat hisoblanmaydi; yuk ortish/tushirish va sig'imga ta'sir qilmaydi. Nuqtani marker orqali ko'chirish yoki ro'yxatdan o'chirish mumkin. Brauzer Yandex JavaScript API orqali `driving` marshrutini ko'rsatadi; server esa bekatlar va yo'nalish nuqtalarining to'liq ketma-ketligi orqali Router API marshrutini qayta hisoblab bazaga saqlaydi. Yangi e'lon uchun avtomobil yo'li olinmasa, to'g'ri chiziq saqlanmaydi va e'lon yaratish tushunarli xato bilan to'xtaydi. Eski taxminiy e'lon ochilganda brauzer yo'l marshrutini qayta qurishga urinadi, muvaffaqiyatsiz bo'lsa chiziq ko'rsatmaydi. Geocoder ishlamasa shahar, xarita va GPS tanlovi qoladi. Router hozir `driving` rejimida: yuk mashinasi gabariti va yo'l cheklovlarini tasdiqlamaydi.
 
 ### GPS kuzatuvi
 
@@ -276,6 +276,7 @@ Bu jadval kod holatini bildiradi, testdan o‘tganlikni emas.
 | Neon bazaga e’lon yaratish, ko‘rish, yopish | Yozilgan |
 | Taklif, ikki tomonlama tasdiq, ortish, yetkazish, bekor qilish | Yozilgan |
 | Ko‘p bekat, yuk partiyalari va segment sig‘imi | 008 migratsiya va frontendda yozilgan |
+| Noto'g'ri marshrutni yo'l ustidagi nuqtalar bilan tuzatish | 009 migratsiya, interaktiv xarita va server tekshiruvida yozilgan |
 | Sig‘imni atomar hisoblash va takroriy so‘rovdan himoya | SQL funksiyalarida yozilgan |
 | PostGIS koridor qidiruvi va dogruz saralash | Yozilgan; og‘ish taxminiy, yo‘l bo‘yicha aniq detour emas |
 | Qaytish yuklari | Geografik nomzodlar; yangi reys va kelishuv kerak |
@@ -312,7 +313,7 @@ Hujjatlardagi pullik tariflar, 500 foydalanuvchilik marketing rejasi va daromad 
 | Telegram webhook ishlamaydi | Secret mosligi, HTTPS domen va Vercel Deployment Protection’ni tekshiring; admin tugmasini qayta bosing |
 | Bot `/start`ga javob bermaydi | `TELEGRAM_BOT_USERNAME`, token va secret Production’da ekanini, so‘ng admin paneldagi ulash tugmasi bosilganini tekshiring |
 | Xarita ko‘rinmaydi | JavaScript API kaliti, HTTP Referer, internet va brauzer himoyasini tekshiring |
-| Marshrut yo‘ldan emas | Serverdagi `YANDEX_ROUTER_API_KEY`ga Router API kalitini kiriting |
+| Marshrut chizilmaydi | `VITE_YANDEX_MAPS_API_KEY` uchun routing ruxsatini va serverdagi `YANDEX_ROUTER_API_KEY`ni tekshiring; so‘ng Vercel’ni qayta deploy qiling |
 | `YANDEX_GEOCODER_API_KEY` | Manzil qidiruvi uchun | Yandex HTTP Geocoder kaliti; `VITE_` qo‘shilmaydi |
 | Dogruz topilmaydi | Sig‘im, uzunlik, kuzov, loading, payment, harorat, 24 soatlik vaqt oralig‘i, 15 km koridor va yo‘nalish tartibini tekshiring |
 | Parol unutilgan | Avtomatik tiklash yo‘q; tasdiqlangan egaga yordam berish uchun alohida tiklash integratsiyasi kerak |
@@ -337,11 +338,11 @@ GitHub’da kerakli faylni almashtirib commit qilsangiz, Vercel avtomatik yangi 
 
 Texnik arxitektura va chegaralar: **ARXITEKTURA.md**.
 
-## 2026-11-29 yangilanishini ulash
+## 2026-11-30 yangilanishini ulash
 
 1. Kodlarni `GITHUB_YUKLASH.cmd` orqali repositoryga yuboring. Yangi `server`, `tests` papkalari va `.github/workflows/verify.yml` ham yuborilsin.
-2. GitHub Actions’da **Verify application** tugashini kuting. U TypeScript/build, 14 ta avtomatik test va alohida PostGIS bazasidagi SQL sinovini bajaradi.
-3. Tekshiruv muvaffaqiyatli tugagach **Neon database** bajarilmagan 005–008 migratsiyalarni qo‘llaydi. Mavjud migratsiyalarni tahrirlamang.
+2. GitHub Actions'da **Verify application** tugashini kuting. U TypeScript/build, 15 ta avtomatik test va alohida PostGIS bazasidagi SQL sinovini bajaradi.
+3. Tekshiruv muvaffaqiyatli tugagach **Neon database** bajarilmagan 005-009 migratsiyalarni qo'llaydi. Mavjud migratsiyalarni tahrirlamang.
 4. Vercel’da server Router/Geocoder kalitlarini sozlang va migratsiyadan keyin qayta deploy qiling. Shu push uchun Vercel avtomatik deployi bazadan oldin tugashi mumkin; yangi ustunlar yetishmaganda API migratsiya zarurligini bildiradi.
 5. Haqiqiy hisobda kirish, uch bekatli e’lon, qarshi tomon tasdig‘i, yetkazish va admin yopish amallarini sinang.
 

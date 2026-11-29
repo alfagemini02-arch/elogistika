@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { LocateFixed, Minus, Plus, Layers, MapPin } from 'lucide-react';
-import type { Listing, Point } from './domain';
+import { distance, listingRoutePoints, type Listing, type Point } from './domain';
 
 type YEntity={update?:(props:Record<string,unknown>)=>void};
 type YMapInstance={
@@ -10,7 +10,7 @@ type YMapInstance={
  zoom:number;
  destroy?:()=>void;
 };
-type YandexApi={
+export type YandexApi={
  ready:Promise<void>;
  YMap:new (...args:any[])=>YMapInstance;
  YMapDefaultSchemeLayer:new (...args:any[])=>YEntity;
@@ -18,7 +18,7 @@ type YandexApi={
  YMapMarker:new (...args:any[])=>YEntity;
  YMapListener:new (...args:any[])=>YEntity;
  YMapFeature:new (...args:any[])=>YEntity;
- route?:(options:{points:Point[];type:'driving';bounds?:boolean})=>Promise<{toRoute:()=>{geometry:{coordinates:Point[]};properties?:{bounds?:[Point,Point]}}}[]>;
+ route?:(options:{points:Point[];type:'driving';bounds?:boolean})=>Promise<{toRoute:()=>{geometry:{coordinates:Point[]};properties?:{bounds?:[Point,Point];length?:number}}}[]>;
  getDefaultConfig?:()=>{setApikeys:(keys:{router:string})=>void};
 };
 
@@ -43,24 +43,36 @@ function loadUzbekistanBorder(){
 }
 
 export function loadYandexMaps(key:string){
- if(yandexGlobal())return yandexGlobal()!.ready.then(()=>yandexGlobal()!);
+ if(yandexGlobal())return yandexGlobal()!.ready.then(()=>{const api=yandexGlobal()!;api.getDefaultConfig?.().setApikeys({router:key});return api;});
  if(yandexLoader)return yandexLoader;
  yandexLoader=new Promise<YandexApi>((resolve,reject)=>{
   const script=document.createElement('script');
   script.src=`https://api-maps.yandex.ru/v3/?apikey=${encodeURIComponent(key)}&lang=ru_RU`;
   script.async=true;
-  script.onload=async()=>{const api=yandexGlobal();if(!api){reject(new Error('Yandex Maps API yuklanmadi.'));return;}try{await api.ready;resolve(api);}catch{reject(new Error('Yandex Maps API ishga tushmadi.'));}};
+  script.onload=async()=>{const api=yandexGlobal();if(!api){reject(new Error('Yandex Maps API yuklanmadi.'));return;}try{await api.ready;api.getDefaultConfig?.().setApikeys({router:key});resolve(api);}catch{reject(new Error('Yandex Maps API ishga tushmadi.'));}};
   script.onerror=()=>reject(new Error('Yandex Maps API fayli yuklanmadi. API kaliti va domen cheklovini tekshiring.'));
   document.head.appendChild(script);
  }).catch(error=>{yandexLoader=null;throw error;});
  return yandexLoader;
 }
 
-function routeBounds(points:Point[]):[Point,Point]{
+export function routeBounds(points:Point[]):[Point,Point]{
  const lng=points.map(p=>p[0]),lat=points.map(p=>p[1]);
  const minLng=Math.min(...lng),maxLng=Math.max(...lng),minLat=Math.min(...lat),maxLat=Math.max(...lat);
  const lngPad=Math.max(.08,(maxLng-minLng)*.16),latPad=Math.max(.06,(maxLat-minLat)*.16);
  return [[minLng-lngPad,minLat-latPad],[maxLng+lngPad,maxLat+latPad]];
+}
+
+export async function buildDrivingRoute(ymaps:YandexApi,points:Point[]){
+ if(points.length<2||!ymaps.route)throw new Error('Yandex avtomobil marshruti mavjud emas.');
+ const results=await ymaps.route({points,type:'driving',bounds:true});
+ const feature=results[0]?.toRoute(),coordinates=feature?.geometry?.coordinates;
+ if(!Array.isArray(coordinates)||coordinates.length<2||coordinates.some(point=>!Array.isArray(point)||point.length!==2||!point.every(Number.isFinite)))throw new Error('Yandex avtomobil marshrutini qaytarmadi.');
+ if(distance(coordinates[0],points[0])>3||distance(coordinates.at(-1)!,points.at(-1)!)>3)throw new Error('Marshrut tanlangan nuqtalardan juda uzoqda qurildi.');
+ const calculated=coordinates.slice(1).reduce((sum,point,index)=>sum+distance(coordinates[index],point),0);
+ const meters=Number(feature.properties?.length||0),distance_km=Math.round((meters>0?meters/1000:calculated)*10)/10;
+ if(!Number.isFinite(distance_km)||distance_km<=0)throw new Error('Marshrut masofasi aniqlanmadi.');
+ return {route:coordinates,route_kind:'road' as const,distance_km,bounds:feature.properties?.bounds||routeBounds(coordinates)};
 }
 
 export default function LogisticsMap({items,selected,onSelect,dark}:{items:Listing[];selected:Listing|null;onSelect:(item:Listing)=>void;dark:boolean}){
@@ -106,8 +118,9 @@ export default function LogisticsMap({items,selected,onSelect,dark}:{items:Listi
   if(route.current){instance.removeChild(route.current);route.current=null;}
   if(!selected||selected.route.length<2)return;
   let active=true;
-  const draw=(points:Point[],road:boolean)=>{if(!active)return;const strokes=road?[{color:'rgba(255,255,255,.92)',width:10},{color:'#087f51',width:5}]:[{color:'rgba(255,255,255,.85)',width:9},{color:'#087f51',width:4,dash:[10,8]}];const feature=new ymaps.YMapFeature({id:'selected-route',geometry:{type:'LineString',coordinates:points},style:{stroke:strokes,simplificationRate:0}});route.current=feature;instance.addChild(feature);instance.update({location:{bounds:routeBounds(points),duration:600,easing:'ease-in-out'}});};
-  draw(selected.route,selected.route_kind==='road');
+  const draw=(points:Point[])=>{if(!active)return;const feature=new ymaps.YMapFeature({id:'selected-route',geometry:{type:'LineString',coordinates:points},style:{stroke:[{color:'rgba(255,255,255,.92)',width:10},{color:'#087f51',width:5}],simplificationRate:0}});route.current=feature;instance.addChild(feature);instance.update({location:{bounds:routeBounds(points),duration:600,easing:'ease-in-out'}});};
+  if(selected.route_kind==='road')draw(selected.route);
+  else void buildDrivingRoute(ymaps,listingRoutePoints(selected)).then(result=>{draw(result.route);setMessage('');}).catch(()=>{if(active)setMessage('Bu e’lonning avtomobil marshrutini Yandex orqali hisoblab bo‘lmadi. To‘g‘ri chiziq ko‘rsatilmaydi.');});
   return()=>{active=false;};
  },[selected?.id,selected?.route,selected?.route_kind,ready]);
 
@@ -119,6 +132,6 @@ export default function LogisticsMap({items,selected,onSelect,dark}:{items:Listi
  return <div className="map-area"><div ref={root} className="map-canvas" aria-label="Yandex xaritasidagi O‘zbekiston logistika e’lonlari"/>
   <div className="map-controls"><button aria-label="Xaritani yaqinlashtirish" onClick={()=>changeZoom(1)}><Plus size={20}/></button><button aria-label="Xaritani uzoqlashtirish" onClick={()=>changeZoom(-1)}><Minus size={20}/></button><span/><button aria-label="Mening joylashuvim" onClick={locate}><LocateFixed size={20}/></button><button aria-label="O‘zbekistonni ko‘rsatish" onClick={()=>map.current?.update({location:{center:[66.8,40.7],zoom:6.2,duration:500}})}><Layers size={20}/></button></div>
   {message&&<div className="map-warning" role="status"><MapPin size={16}/><span>{message}</span><button aria-label="Xabarni yopish" onClick={()=>setMessage('')}>×</button></div>}
-  <div className="map-legend"><span><i className="dot green"/>Mashina</span><span><i className="dot orange"/>Yuk</span><span className="route-legend">- - Yo‘nalish</span></div>
+  <div className="map-legend"><span><i className="dot green"/>Mashina</span><span><i className="dot orange"/>Yuk</span><span className="route-legend">— Avtomobil yo‘li</span></div>
  </div>;
 }

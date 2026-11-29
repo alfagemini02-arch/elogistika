@@ -4,9 +4,9 @@ import { promisify } from 'node:util';
 import { neon } from '@neondatabase/serverless';
 import { z } from 'zod';
 
-import { listingSchema, pointSchema, profileSchema, matchCargo, listingStops, listingLots, type Point, type User, type Listing } from '../src/domain.js';
+import { listingSchema, pointSchema, profileSchema, matchCargo, listingStops, listingRoutePoints, listingLots, type Point, type User, type Listing } from '../src/domain.js';
 import { demoListings } from '../src/demo.js';
-import { road } from '../server/routing.js';
+import { requiredRoad } from '../server/routing.js';
 type AdminActor={id:string;username:string;name:string;super_admin:boolean};
 const phoneSchema=z.string().trim().regex(/^\+998\d{9}$/,'Telefon +998901234567 shaklida bo‘lsin.');
 const passwordSchema=z.string().min(8).max(128);
@@ -262,8 +262,8 @@ export async function handler(req:IncomingMessage & {body?:unknown},res:ServerRe
   }
   if(action==='route-preview'&&method==='POST'){
    await limit(sql,'route:'+user.id,20,60);
-   const points=z.array(pointSchema).min(2).max(12).parse((await readBody(req)).points);
-   return reply(await road(points));
+   const points=z.array(pointSchema).min(2).max(32).parse((await readBody(req)).points);
+   return reply(await requiredRoad(points));
   }
   if(action==='mine'&&method==='GET'){
    const rows=await sql`SELECT l.*,u.name owner_name,u.role owner_role,u.verified FROM listings l JOIN users u ON u.id=l.owner_id WHERE l.owner_id=${user.id} ORDER BY l.created_at DESC LIMIT 200`;return reply({items:rows.map(listing)});
@@ -273,8 +273,8 @@ export async function handler(req:IncomingMessage & {body?:unknown},res:ServerRe
    if(b.kind==='truck'&&user.role==='shipper'||b.kind==='cargo'&&user.role==='driver')fail(403,'Profil rolini moslang: yuk egasi yuk, haydovchi transport, dispetcher ikkalasini joylaydi.');
    const existing=await sql`SELECT * FROM listings WHERE id=${b.id}`;if(existing.length){if(existing[0].owner_id!==user.id)fail(409,'E’lon identifikatori band.');return reply({item:listing(existing[0])});}
    const when=new Date(b.departure).getTime();if(when<Date.now()-3600000||when>Date.now()+30*86400000)fail(400,'Jo‘nash vaqti hozirdan keyingi 30 kun ichida bo‘lsin.');
-    const r=await road(listingStops(b).map(stop=>stop.point));const expiry=new Date(when+48*3600000).toISOString();
-   const rows=await sql`INSERT INTO listings(id,owner_id,kind,title,origin,destination,pickup,dropoff,position,stops,cargo_lots,route,route_kind,distance_km,weight,volume,length,free_weight,free_volume,free_length,body,vehicle,payment,payment_term,price,departure,expires_at,dogruz,urgent,description,plate,loading,temp_min,temp_max) VALUES(${b.id},${user.id},${b.kind},${b.title},${b.origin},${b.destination},${JSON.stringify(b.pickup)}::jsonb,${JSON.stringify(b.dropoff)}::jsonb,${JSON.stringify(b.pickup)}::jsonb,${JSON.stringify(b.stops||[{label:b.origin,point:b.pickup,note:''},{label:b.destination,point:b.dropoff,note:''}])}::jsonb,${JSON.stringify(b.kind==='cargo'?listingLots(b):[])}::jsonb,${JSON.stringify(r.route)}::jsonb,${r.route_kind},${r.distance_km},${b.weight},${b.volume},${b.length},${b.weight},${b.volume},${b.length},${b.body},${b.vehicle},${b.payment},${b.payment_term},${b.price},${b.departure},${expiry},${b.dogruz},${b.urgent},${b.description},${b.plate},${b.loading},${b.temp_min},${b.temp_max}) ON CONFLICT(id) DO NOTHING RETURNING *`;
+    const r=await requiredRoad(listingRoutePoints(b));const expiry=new Date(when+48*3600000).toISOString();
+   const rows=await sql`INSERT INTO listings(id,owner_id,kind,title,origin,destination,pickup,dropoff,position,stops,route_guides,cargo_lots,route,route_kind,distance_km,weight,volume,length,free_weight,free_volume,free_length,body,vehicle,payment,payment_term,price,departure,expires_at,dogruz,urgent,description,plate,loading,temp_min,temp_max) VALUES(${b.id},${user.id},${b.kind},${b.title},${b.origin},${b.destination},${JSON.stringify(b.pickup)}::jsonb,${JSON.stringify(b.dropoff)}::jsonb,${JSON.stringify(b.pickup)}::jsonb,${JSON.stringify(b.stops||[{label:b.origin,point:b.pickup,note:''},{label:b.destination,point:b.dropoff,note:''}])}::jsonb,${JSON.stringify(b.route_guides||[])}::jsonb,${JSON.stringify(b.kind==='cargo'?listingLots(b):[])}::jsonb,${JSON.stringify(r.route)}::jsonb,${r.route_kind},${r.distance_km},${b.weight},${b.volume},${b.length},${b.weight},${b.volume},${b.length},${b.body},${b.vehicle},${b.payment},${b.payment_term},${b.price},${b.departure},${expiry},${b.dogruz},${b.urgent},${b.description},${b.plate},${b.loading},${b.temp_min},${b.temp_max}) ON CONFLICT(id) DO NOTHING RETURNING *`;
    if(!rows.length)fail(409,'E’lon allaqachon yozilgan. Ro‘yxatni yangilang.');return reply({item:listing(rows[0])},201);
   }
   if(action==='close'&&method==='POST'){const b=z.object({id:z.uuid()}).parse(await readBody(req));await sql`SELECT close_listing(${b.id},${user.id})`;return reply({ok:true});}
@@ -319,7 +319,8 @@ export async function handler(req:IncomingMessage & {body?:unknown},res:ServerRe
   if(e instanceof SyntaxError)return reply({error:'JSON formati noto‘g‘ri.'},400);
   const msg=e instanceof Error?e.message:'';const known:Record<string,string>={CAPACITY:'Tanlangan yo‘l segmentida mashina sig‘imi yetarli emas.',ROUTE:'Bekatlar mashina yo‘nalishiga yoki ularning ketma-ketligiga mos emas.',DEPARTURE:'Yuk va mashina jo‘nash vaqtlari 24 soatdan ko‘p farq qiladi.',FORBIDDEN:'Bu amal uchun ruxsat yo‘q.',CONFLICT:'Holat o‘zgargan. Ma’lumotlarni yangilang.',UNAVAILABLE:'E’lon band, yopilgan yoki muddati tugagan.',NOT_FOUND:'Ma’lumot topilmadi.',INCOMPATIBLE:'Kuzov, yuklash usuli, harorat yoki to‘lov shakli mos emas.',ACTIVE_BOOKING:'Avval faol buyurtmalarni yakunlang yoki bekor qiling.'};
   const key=Object.keys(known).find(k=>msg.includes(k));if(key)return reply({error:known[key]},409);
-  if(['42P01','42703'].includes(String((e as {code?:string}).code||'')))return reply({error:'Neon baza sxemasi eski. GitHub Actions’dagi Neon database migratsiyasini ishga tushiring.'},503);
+  if((e as {code?:string}).code==='ROUTING_UNAVAILABLE')return reply({error:'Avtomobil marshrutini hisoblab bo‘lmadi. Vercel’dagi YANDEX_ROUTER_API_KEY va Yandex Router API ruxsatini tekshiring.'},503);
+  if(['42P01','42703'].includes(String((e as {code?:string}).code||'')))return reply({error:'Neon baza sxemasi eski. GitHub Actions'dagi Neon database migratsiyasini ishga tushiring.'},503);
   if((e as {code?:string}).code==='23514'&&msg.includes('telegram_states'))return reply({error:'Telegram bot holati uchun 003 migratsiya bajarilmagan.'},503);
   if((e as {code?:string}).code==='23505')return reply({error:'Bunday taklif yoki yozuv allaqachon mavjud.'},409);
   console.error('API failure',{action,code:(e as {code?:string}).code||'INTERNAL',message:msg.slice(0,400)});return reply({error:'Serverda xatolik. Baza sozlamalari va server logini tekshiring.'},500);

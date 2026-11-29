@@ -1,6 +1,6 @@
 # E-Logistika: arxitektura va amaldagi cheklovlar
 
-2026-11-29 holati.
+2026-11-30 holati.
 
 ## Tuzilma
 
@@ -12,19 +12,21 @@ Frontend React, TypeScript va Vite asosida. `api/handler.ts` Vercel Node Functio
 
 `listings.stops` 2–12 ta tartiblangan `{label, point, note}` obyektidan iborat. Koordinata `[longitude, latitude]` formatida. Birinchi/oxirgi bekat e’lonning manzili va koordinatalariga teng bo‘lishi shart. Ketma-ket nuqtalar kamida 50 metr, boshlanish va tugash kamida 1 km farq qiladi. Yopiq aylana reys hozir qabul qilinmaydi; qaytishga alohida e’lon kerak.
 
+`listings.route_guides` 0-20 ta `{point, segment}` yo'nalish nuqtasidan iborat. Ular yuklash yoki tushirish bekati emas va yuk partiyalari hamda sig'im hisobiga kirmaydi. Foydalanuvchi avtomatik marshrut noto'g'ri yo'ldan o'tsa, tegishli bekatlar oralig'ini tanlab, kerakli avtomobil yo'li ustiga bitta yoki bir nechta nuqta qo'yadi. 009 migratsiya ushbu nuqtalarni alohida JSONB ustunda saqlaydi.
+
 `listings.cargo_lots` yuk uchun 1–24 ta `{title, pickup_stop, dropoff_stop, weight, volume, length}` obyektidir. Bekat indekslari noldan boshlanadi. Tushirish indeksi ortish indeksidan katta. Barcha partiyalar bitta transportga, bitta booking sifatida band qilinadi. Har partiyaning alohida holati yoki alohida tashuvchisi yo‘q; “barcha partiyalar ortildi/yetkazildi” tasdig‘i umumiy.
 
 Vazn, hajm va uzunlik mustaqil hisoblanadi. Yuk e’lonidagi ushbu uch qiymat har segmentdagi bir vaqtda tashiladigan partiyalar yig‘indilarining eng katta qiymatiga teng. Server mijoz yuborgan yig‘indini qayta tekshiradi. Partiyalar bo‘lmasa eski ikki manzilli e’lon kabi bitta partiya tuziladi. Transport e’lonida yuk partiyasi bo‘lmaydi.
 
-Eski 001–007 migratsiyalar o‘zgartirilmagan. 008 migratsiya yuk partiyalarini qo‘shadi va booking funksiyalarini yangilaydi. 005 migratsiya eski e’lon manzillaridan bekatlar yaratadi. Mavjud yozuvlar o‘chirilmaydi.
+Eski 001-008 migratsiyalar o'zgartirilmagan. 008 migratsiya yuk partiyalarini qo'shadi va booking funksiyalarini yangilaydi. 005 migratsiya eski e'lon manzillaridan bekatlar yaratadi, 009 migratsiya esa yo'nalish nuqtalarini qo'shadi. Mavjud yozuvlar o'chirilmaydi.
 
 ## Marshrut va moslik
 
-Server `YANDEX_ROUTER_API_KEY` orqali barcha bekatlarni Router API’ga beradi. Javobdagi `[latitude, longitude]` koordinatalari dastur formatiga aylantiriladi. Qisman, xato yoki yaroqsiz javob bazaga avtomobil yo‘li sifatida saqlanmaydi. Kalit/xizmat bo‘lmasa, barcha bekatlar bo‘yicha taxminiy chiziq qaytariladi. Ushbu holat xaritada punktir va izoh bilan ko‘rsatiladi.
+Brauzer Yandex JavaScript API `route({type:'driving'})` funksiyasi bilan muharrirda avtomobil yo'lini tez ko'rsatadi. Hisoblash nuqtalari bekatlar va ularning orasidagi yo'nalish nuqtalaridan tartib bilan tuziladi. Server `YANDEX_ROUTER_API_KEY` orqali shu to'liq ketma-ketlikni Router API'ga beradi va e'lon saqlanishidan oldin marshrutni mustaqil qayta hisoblaydi. Javobdagi `[latitude, longitude]` koordinatalari dastur formatiga aylantiriladi. Qisman, xato yoki yaroqsiz javob bazaga saqlanmaydi. Kalit yoki xizmat bo'lmasa yangi e'lon yaratish 503 xato bilan to'xtaydi; to'g'ri chiziqli fallback yo'q.
 
-Xarita, PostGIS qidiruvi va sig‘im hisobi bir xil saqlangan geometriyadan foydalanadi. Brauzer qayta routing so‘rovi yubormaydi. `YANDEX_GEOCODER_API_KEY` faqat serverda, autentifikatsiyali manzil qidiruvi uchun; `VITE_YANDEX_MAPS_API_KEY` brauzerda ishlatiladi. Kalitlarni tegishli provayder mahsuloti va muhitga mos cheklash kerak.
+Xarita, PostGIS qidiruvi va sig‘im hisobi bir xil serverda saqlangan yo‘l geometriyasidan foydalanadi. Faqat eski `approximate` e’lon ochilsa, brauzer uni Yandex orqali vaqtincha qayta quradi; bu natija bazaga yozilmaydi. `YANDEX_GEOCODER_API_KEY` faqat serverda, autentifikatsiyali manzil qidiruvi uchun; `VITE_YANDEX_MAPS_API_KEY` brauzer xaritasi va interaktiv preview uchun ishlatiladi. Kalitlarni tegishli provayder mahsuloti va muhitga mos cheklash kerak.
 
-`cargo_route_compatible` barcha yuk bekatlarini transport chizig‘iga proyeksiyalaydi; 15 km koridor va ketma-ketlik tekshiriladi. `cargo_intervals` har partiyaning transportdagi boshlanish/tugash ulushini beradi. Murakkab o‘zini kesuvchi yoki bir nuqtaga qaytadigan yo‘llarda eng yaqin proyeksiya noto‘g‘ri segmentni tanlashi mumkin; bunday marshrutlarni alohida reyslarga ajratish kerak. Taxminiy chiziqda koridor natijasi ham taxminiy.
+`cargo_route_compatible` barcha yuk bekatlarini transportning saqlangan yo‘l chizig‘iga proyeksiyalaydi; 15 km koridor va ketma-ketlik tekshiriladi. `cargo_intervals` har partiyaning transportdagi boshlanish/tugash ulushini beradi. Murakkab o‘zini kesuvchi yoki bir nuqtaga qaytadigan yo‘llarda eng yaqin proyeksiya noto‘g‘ri segmentni tanlashi mumkin; bunday marshrutlarni alohida reyslarga ajratish kerak.
 
 Dogruz qidiruvi sig‘im, to‘lov, kuzov, yuklash, harorat, 24 soatlik jo‘nash oralig‘i va GPS ortida qolgan nuqtani tekshiradi. SQL segment sig‘imini tekshirgandan keyin frontenddagi eng band segment bo‘sh joyi ikkinchi marta cheklov sifatida ishlatilmaydi. Eng yangi 200 nomzod ichidan 20 natija qaytadi. Qo‘shimcha masofa haqiqiy detour yoki ETA emas; nuqtalarning chiziqqacha masofasi asosidagi taxmin.
 
@@ -64,7 +66,7 @@ Feed keshi filtr bo‘yicha ajratilgan. Holat/GPS oflayn navbati user ID bo‘yi
 
 ## Tekshiruv va chiqarish
 
-14 ta mahalliy avtomatik test o‘tdi. Ularning ikkitasi server fayllarini Vercelga o‘xshash JavaScript ESM holatiga aylantirib, lokal importlarning mavjudligini hamda `config` va demo `listings` endpointlari yuklanishini tekshiradi. Yordamchi TypeScript tekshiruvi xatosiz, lekin Neon va Dexie haqiqiy turlari o‘rniga stub deklaratsiyalari bor. DNS cheklovi sababli yangi npm paketlari o‘rnatilmadi; to‘liq build/brauzer va haqiqiy PostgreSQL/PostGIS sinovi bajarilmadi. Production’ga hech narsa chiqarilmadi.
+Avvalgi bosqichda 14 ta mahalliy avtomatik test o'tgan. Yo'nalish nuqtalari uchun 15-test qo'shildi, ammo joriy bosqichda `node_modules` mavjud emasligi sababli test to'plami qayta ishga tushmadi. Server `.ts` fayllari Node 24 sintaksis tekshiruvidan o'tdi, TSX/CSS fayllarida kod juftliklari va UTF-8 yaxlitligi tekshirildi. DNS cheklovi sababli yangi npm paketlari o'rnatilmadi; to'liq TypeScript build, brauzer va haqiqiy PostgreSQL/PostGIS sinovi bajarilmadi. Production'ga hech narsa chiqarilmadi.
 
 `Verify application` workflow paketlar o‘rnatilishi, test, build, toza PostGIS bazasida barcha migratsiyalar va `tests/booking-regression.sql`ni tekshiradi. `Neon database` main’dagi shu tekshiruv muvaffaqiyatidan keyin migratsiya qiladi. Vercel alohida ulangan bo‘lsa uning avtomatik deployi bilan migratsiya vaqtini muvofiqlashtirish kerak.
 

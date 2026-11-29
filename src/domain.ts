@@ -6,11 +6,13 @@ export const payments = { cash: 'Naqd', card: 'Karta (P2P)', bank_vat: 'O‘tkaz
 export const states: Record<string,string> = { active: 'Faol', closed: 'Yopilgan', booked: 'Band', pending: 'Javob kutilmoqda', accepted: 'Tasdiqlangan', loaded: 'Yo‘lda', delivered: 'Yetkazildi', cancelled: 'Bekor qilingan' };
 export type Point = [number, number];
 export type Stop = { label:string; point:Point; note:string };
+export type RouteGuide = { point:Point; segment:number };
 export type CargoLot = { title:string; pickup_stop:number; dropoff_stop:number; weight:number; volume:number; length:number };
 export const cities: Record<string, Point> = { Toshkent: [69.2401,41.2995], Samarqand: [66.9597,39.6542], Buxoro: [64.4286,39.7681], Jizzax: [67.8422,40.1158], Guliston: [68.7842,40.4897], 'Qo‘qon': [70.9428,40.5286], 'Farg‘ona': [71.7864,40.3864], Andijon: [72.3442,40.7821], Namangan: [71.6726,40.9983], Navoiy: [65.3792,40.1039], Qarshi: [65.7887,38.8606], Termiz: [67.2783,37.2242], Urganch: [60.6312,41.5506], Nukus: [59.6103,42.4619], Angren: [70.1436,41.0167] };
 export type User = { id: string; name: string; role: keyof typeof roles; phone: string; phone_verified: boolean; onboarding_complete: boolean; has_password: boolean; verified: boolean; admin: boolean; telegram_id?: string; telegram_username?: string; tracking_trip?: string | null };
 export type Listing = {
   stops?: Stop[];
+  route_guides?: RouteGuide[];
   cargo_lots?: CargoLot[];
   id: string; owner_id: string; kind: 'cargo' | 'truck'; title: string; origin: string; destination: string;
   pickup: Point; dropoff: Point; position: Point; route: Point[]; route_kind: 'road' | 'approximate'; distance_km: number;
@@ -23,6 +25,7 @@ export type Listing = {
 export type Booking = { id: string; cargo_id: string; truck_id: string; requester_id: string; cargo_owner: string; truck_owner: string; status: string; cargo_title: string; origin: string; destination: string; price: number; truck_title: string; created_at: string; reviewed?: boolean; cargo_lot_count?:number };
 export const pointSchema = z.tuple([z.number().min(55).max(74), z.number().min(36).max(46)]);
 export const stopSchema = z.object({label:z.string().trim().min(2).max(100),point:pointSchema,note:z.string().trim().max(300).default('')});
+export const routeGuideSchema = z.object({point:pointSchema,segment:z.number().int().min(0).max(10)});
 export const cargoLotSchema = z.object({
   title:z.string().trim().min(2).max(120),pickup_stop:z.number().int().min(0).max(11),dropoff_stop:z.number().int().min(1).max(11),
   weight:z.number().positive().max(100),volume:z.number().positive().max(300),length:z.number().positive().max(30)
@@ -38,11 +41,24 @@ export function lotPeak(lots:CargoLot[],stopCount:number){
 export function listingStops(value:Pick<Listing,'stops'|'origin'|'destination'|'pickup'|'dropoff'>):Stop[]{
   return value.stops?.length?value.stops:[{label:value.origin,point:value.pickup,note:''},{label:value.destination,point:value.dropoff,note:''}];
 }
+export function routePointsFromStops(stops:Stop[],guides:RouteGuide[]=[]):Point[]{
+  const points:Point[]=[];
+  for(let segment=0;segment<stops.length-1;segment++){
+    points.push(stops[segment].point);
+    for(const guide of guides)if(guide.segment===segment)points.push(guide.point);
+  }
+  if(stops.length)points.push(stops.at(-1)!.point);
+  return points;
+}
+export function listingRoutePoints(value:Pick<Listing,'stops'|'route_guides'|'origin'|'destination'|'pickup'|'dropoff'>):Point[]{
+  return routePointsFromStops(listingStops(value),value.route_guides||[]);
+}
 export function listingLots(value:Pick<Listing,'cargo_lots'|'stops'|'title'|'weight'|'volume'|'length'>):CargoLot[]{
   return value.cargo_lots?.length?value.cargo_lots:[{title:value.title,pickup_stop:0,dropoff_stop:(value.stops?.length||2)-1,weight:value.weight,volume:value.volume,length:value.length}];
 }
 export const listingSchema = z.object({
   stops:z.array(stopSchema).min(2).max(12).optional(),
+  route_guides:z.array(routeGuideSchema).max(20).optional(),
   cargo_lots:z.array(cargoLotSchema).min(1).max(24).optional(),
   id: z.uuid(), kind: z.enum(['cargo','truck']), title: z.string().trim().min(3).max(120),
   origin: z.string().trim().min(2).max(100), destination: z.string().trim().min(2).max(100), pickup: pointSchema, dropoff: pointSchema,
@@ -57,6 +73,8 @@ export const listingSchema = z.object({
   if(distance(stops[0].point,v.pickup)>.001||distance(stops[stops.length-1].point,v.dropoff)>.001||stops[0].label!==v.origin||stops[stops.length-1].label!==v.destination)
     ctx.addIssue({code:'custom',path:['stops'],message:'Birinchi va oxirgi bekat e’lon manzillari bilan mos bo‘lsin.'});
   stops.slice(1).forEach((stop,index)=>{if(distance(stops[index].point,stop.point)<.05)ctx.addIssue({code:'custom',path:['stops',index+1],message:'Ketma-ket bekatlar kamida 50 metr farq qilsin.'});});
+  (v.route_guides||[]).forEach((guide,index)=>{if(guide.segment>=stops.length-1)ctx.addIssue({code:'custom',path:['route_guides',index],message:'Yo‘lni burish nuqtasi mavjud bekatlar oralig‘ida bo‘lsin.'});});
+  const routePoints=listingRoutePoints(v);routePoints.slice(1).forEach((point,index)=>{if(distance(routePoints[index],point)<.05)ctx.addIssue({code:'custom',path:['route_guides'],message:'Marshrut nuqtalari kamida 50 metr farq qilsin.'});});
   if(v.kind==='truck'&&v.cargo_lots)ctx.addIssue({code:'custom',path:['cargo_lots'],message:'Yuk partiyalari faqat yuk e’lonida kiritiladi.'});
   if(v.cargo_lots){
     v.cargo_lots.forEach((lot,index)=>{if(lot.pickup_stop>=lot.dropoff_stop||lot.dropoff_stop>=stops.length)ctx.addIssue({code:'custom',path:['cargo_lots',index],message:'Tushirish bekati ortish bekatidan keyin bo‘lsin.'});});
