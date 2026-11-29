@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Activity, Bot, FileWarning, KeyRound, LayoutDashboard, LogOut, Menu, Package, RefreshCw, Search, Settings, ShieldCheck, Truck, UserCog, Users, X } from 'lucide-react';
 import { adminApi, clearAdminAuth, getAdminToken, saveAdminAuth } from './client';
 
@@ -46,9 +46,11 @@ function Overview(){
 }
 
 function DataSection({section,notify}:{section:Exclude<Tab,'overview'|'settings'>;notify:(v:string)=>void}){
+ const requestId=useRef(0);
+ useEffect(()=>{setSearch('');setStatus('');setOffset(0);setRows([]);},[section]);
  const [rows,setRows]=useState<Row[]>([]),[search,setSearch]=useState(''),[status,setStatus]=useState(''),[offset,setOffset]=useState(0),[hasMore,setHasMore]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
- const load=useCallback(async()=>{setBusy(true);try{const r=await adminApi<DataResponse>('admin-data','GET',undefined,{section,search,status,offset:String(offset)});setRows(r.items);setHasMore(r.hasMore);setError('');}catch(e){setError((e as Error).message);}finally{setBusy(false);}},[section,search,status,offset]);
- useEffect(()=>{void load();},[load]);
+ const load=useCallback(async()=>{const version=++requestId.current;setBusy(true);try{const r=await adminApi<DataResponse>('admin-data','GET',undefined,{section,search,status,offset:String(offset)});if(version!==requestId.current)return;setRows(r.items);setHasMore(r.hasMore);setError('');}catch(e){if(version===requestId.current)setError((e as Error).message);}finally{if(version===requestId.current)setBusy(false);}},[section,search,status,offset]);
+ useEffect(()=>{const timer=setTimeout(()=>void load(),250);return()=>{clearTimeout(timer);requestId.current++;};},[load]);
  const action=async(endpoint:string,body:unknown,message:string)=>{setBusy(true);try{await adminApi(endpoint,'PATCH',body);notify(message);await load();}catch(e){setError((e as Error).message);}finally{setBusy(false);}};
  const filters:Record<string,[string,string][]>= {users:[['','Barcha'],['active','Faol'],['verified','Tasdiqlangan'],['suspended','Bloklangan']],listings:[['','Barcha'],['active','Faol'],['booked','Band'],['closed','Yopilgan']],bookings:[['','Barcha'],['pending','Kutilmoqda'],['accepted','Tasdiqlangan'],['loaded','Yo‘lda'],['delivered','Yetkazilgan'],['cancelled','Bekor']],reports:[['','Barcha'],['open','Ochiq'],['resolved','Ko‘rilgan']],audit:[['','Barcha']]} ;
  return <><div className="admin-section-head"><div><h2>{sectionTitle(section)}</h2><p>Qidirish, holatini tekshirish va ruxsat etilgan boshqaruv amallari.</p></div><button className="secondary" disabled={busy} onClick={()=>void load()}><RefreshCw/> Yangilash</button></div><div className="admin-toolbar"><label><Search/><input value={search} onChange={e=>{setSearch(e.target.value);setOffset(0);}} placeholder="Ism, telefon, e’lon yoki yo‘nalish…"/></label><select value={status} onChange={e=>{setStatus(e.target.value);setOffset(0);}}>{filters[section].map(([v,t])=><option value={v} key={v}>{t}</option>)}</select></div>{error&&<div className="form-error">{error}</div>}<AdminPanel title={`${rows.length} ta natija`}><div className="admin-table-wrap"><table className="admin-table"><TableHead section={section}/><tbody>{rows.map(row=><TableRow key={label(row.id)} section={section} row={row} busy={busy} action={action}/>)}</tbody></table>{!busy&&!rows.length&&<div className="admin-empty">Mos ma’lumot topilmadi.</div>}</div></AdminPanel><div className="admin-pagination"><button className="secondary" disabled={!offset||busy} onClick={()=>setOffset(Math.max(0,offset-50))}>Oldingi</button><span>{offset+1}–{offset+rows.length}</span><button className="secondary" disabled={!hasMore||busy} onClick={()=>setOffset(offset+50)}>Keyingi</button></div></>;

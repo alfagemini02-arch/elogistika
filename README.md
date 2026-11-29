@@ -4,7 +4,7 @@ Yuk egalari, haydovchilar va dispetcherlar uchun xarita asosidagi veb-ilova va T
 
 **Kompyuterga hech narsa o‘rnatishingiz shart emas.** Quyidagi barcha bosqichlarni brauzerda bajarasiz. Vercel kutubxonalarni o‘z serverida o‘rnatadi va loyihani yig‘adi.
 
-**Tekshiruv holati:** foydalanuvchi talabiga ko‘ra lokal build, test va brauzer sinovi bajarilmagan. Kod mavjud; uni ishga tushirilgan yoki ishlab chiqarishda tekshirilgan servis deb hisoblamang. Vercel’da chiqqan xatolikning to‘liq matnini keyingi suhbatda yuboring.
+**Tekshiruv holati (2026-11-29):** yuk partiyalari, bekatlar, moslik va marshrut javoblari bo‘yicha 12 ta avtomatik test o‘tdi. Mahalliy yordamchi TypeScript tekshiruvida xato aniqlanmadi; u Neon/Dexie uchun vaqtinchalik tur deklaratsiyalaridan foydalanadi. `registry.npmjs.org` DNS xatosi sababli to‘liq o‘rnatish, ishlab chiqarish buildi va brauzer sinovi bajarilmadi. PostgreSQL/PostGIS sinovi ham hali bajarilmadi. `.github/workflows/verify.yml` ushbu tekshiruvlarni GitHub’da bajarishga tayyorlangan.
 
 ## 1. Papkada nima bor?
 
@@ -50,7 +50,7 @@ Ichma-ich papkalar yo‘q. Bitta frontend, bitta serverless API, bitta Neon baza
 
 ### Avtomatik usul
 
-Repository ichida `.github/workflows/neon-database.yml` mavjud. U har bir `main` pushida GitHub serverida ishlaydi: `elogistika` nomli Neon projectni topadi yoki yaratadi va bajarilmagan SQL migratsiyalarni qo‘llaydi.
+Repository ichida `.github/workflows/neon-database.yml` mavjud. U `main` pushidan keyin `Verify application` muvaffaqiyatli tugagach GitHub serverida ishlaydi: `elogistika` nomli Neon projectni topadi yoki yaratadi va bajarilmagan SQL migratsiyalarni qo‘llaydi.
 
 1. [Neon Console](https://console.neon.tech/)da hisob oching.
 2. Neon’da **Settings → API Keys → Create new API key** orqali `E-Logistika GitHub` nomli API key yarating va darhol nusxalang.
@@ -69,7 +69,7 @@ Neon API key’ni `.env`, GitHub kodi yoki chatga yozmang. Uni faqat GitHub Acti
 2. PostgreSQL bazasini tanlang. Vercel funksiyangizga yaqin hudud tanlash kechikishni kamaytiradi.
 3. Neon ichidagi **SQL Editor**ni oching.
 4. Shu papkadagi **schema.sql** faylini oddiy matn muharririda oching. Ichidagi kodni **to‘liq** SQL Editor’ga nusxalang va ishga tushiring.
-5. Keyin `migrations` papkasidagi **002**, **003** va **004_access_and_admin.sql** fayllarini raqam tartibida to'liq bajaring. Ular telefon tasdig'i, bot holati, parolni tiklash, alohida admin hisoblari, admin sessiyalari va audit jurnalini yaratadi.
+5. Keyin `migrations` papkasidagi **002–008** fayllarni raqam tartibida to‘liq bajaring. Ular telefon va admin funksiyalari, bekatlar, xavfsiz yopish, marshrut sig‘imi va yuk partiyalarini yaratadi.
 6. Fayllar jadvallar, band qilish funksiyalari, PostGIS kengaytmasi va geografik indekslarni yaratadi. Namuna e’lonlar bazaga qo‘shilmaydi.
 7. Neon’dagi **Connect** oynasidan PostgreSQL connection string’ni oling. Pooling yoqilgan ulanishni tanlashingiz mumkin. Berilgan `sslmode=require` va boshqa parametrlarni olib tashlamang.
 
@@ -149,7 +149,8 @@ Keyin **Deployments → oxirgi deploy → Redeploy**ni bosing. Environment Varia
 | `ADMIN_NAME` | Tavsiya etiladi | Birinchi bosh administratorning ko'rinadigan ismi |
 | `VITE_TELEGRAM_BOT_USERNAME` | Telegram uchun | Botning `@`siz username’i, masalan `elogistika_bot` |
 | `VITE_YANDEX_MAPS_API_KEY` | Xarita uchun shart | Yandex Maps JavaScript API 3.0 kaliti; HTTP Referer bilan production domenga cheklang |
-| `VITE_YANDEX_ROUTER_API_KEY` | Yo‘l bo‘ylab marshrut uchun | Yandex “API Получения деталей маршрута” kaliti |
+| `YANDEX_ROUTER_API_KEY` | Serverda marshrut uchun | Yandex Router API kaliti; `VITE_` qo‘shilmaydi |
+| `YANDEX_GEOCODER_API_KEY` | Manzil qidiruvi uchun | Yandex HTTP Geocoder kaliti; `VITE_` qo‘shilmaydi |
 
 **`VITE_` bilan boshlangan qiymatlar brauzerga ochiq yuboriladi.** `DATABASE_URL`, bot tokeni yoki webhook secret nomiga hech qachon `VITE_` qo‘shmang. Yandex JavaScript API kaliti brauzerda ishlashi uchun ochiq bo‘ladi, shu sabab uni Yandex kabinetida HTTP Referer bo‘yicha faqat production domeningizga cheklang.
 
@@ -179,14 +180,16 @@ Mini App bot ichidan ochilsa Telegram `initData` serverda tekshiriladi va Telegr
 
 Telegram orqali birinchi marta ro‘yxatdan o‘tgan foydalanuvchi profilini yakunlagach, oddiy brauzerdan ham kirishi uchun bir martalik majburiy parol oynasi ochiladi. Parol esdan chiqsa, kirish oynasidagi **Parolni unutdingizmi?** tugmasi 10 daqiqalik kodni faqat shu hisobga ulangan Telegram botga yuboradi; muvaffaqiyatli tiklanganda eski sessiyalar yopiladi.
 
-### Yandex xarita va yo‘l bo‘ylab marshrut
+### Yandex xarita, marshrut va manzil
 
-1. Yandex Developer kabinetida **JavaScript API**ni yoqing va uning kalitini `VITE_YANDEX_MAPS_API_KEY`ga yozing.
-2. Alohida **API Получения деталей маршрута** mahsulotini yoqing. Uning kalitini `VITE_YANDEX_ROUTER_API_KEY`ga yozing.
-3. JavaScript API kalitining HTTP Referer chekloviga `elogistika.vercel.app` kabi aniq production domenni kiriting.
-4. Vercel’da ikkala o‘zgaruvchini Production muhitiga saqlang va yangi deploy qiling.
+1. Brauzer xaritasi uchun JavaScript API 3.0 kalitini `VITE_YANDEX_MAPS_API_KEY`ga kiriting. Kalitning HTTP Referer cheklovida production domenini belgilang.
+2. **Router API** uchun alohida kalitni serverdagi `YANDEX_ROUTER_API_KEY`ga kiriting. Eski `VITE_YANDEX_ROUTER_API_KEY` o‘rniga shu nom ishlatiladi; brauzer kaliti va server routing xizmati bir xil emas.
+3. Manzil qidiruvi uchun **HTTP Geocoder** kalitini serverdagi `YANDEX_GEOCODER_API_KEY`ga kiriting. Server kalitlariga brauzer uchun HTTP Referer cheklovini qo‘ymang; provayderning server so‘rovlariga mos cheklovlaridan foydalaning.
+4. O‘zgaruvchilarni saqlab, Vercel’da qayta deploy qiling.
 
-Oddiy Yandex xarita davlat chegaralarini ko‘rsatadi; O‘zbekiston chegarasi `public/uzbekistan-border.geojson`dagi batafsil ADM0 `MultiPolygon` bilan yashil rangda alohida ajratilgan. Router kaliti ishlasa tanlangan e’lon chizig‘i avtomobil yo‘llari ustidan quriladi. Router javob bermasa ilova uzilib qolmaydi: taxminiy punktir chiziq va ogohlantirish ko‘rsatadi.
+E’lon shaklida avval bekat raqamini, so‘ng shaharni tanlang; xaritada aniq nuqtani belgilang yoki GPS tugmasidan foydalaning. Shahar tanlovi bekat koordinatasini ham yangilaydi. Darvoza va mo‘ljalni alohida yozish mumkin. 2–12 ta bekat tartib bilan saqlanadi. Bekat o‘chirilsa yoki tartibi o‘zgarsa, yuk partiyalarining ortish/tushirish bekatlarini tekshiring.
+
+Server barcha bekatlar orqali marshrut hisoblaydi va bazaga saqlaydi. Xarita va dogruz qidiruvi bir xil geometriyadan foydalanadi. Router sozlanmasa yoki javob bermasa, barcha bekatlarni birlashtirgan taxminiy chiziq saqlanadi va ekranda ko‘rsatiladi. Geocoder ishlamasa shahar, xarita va GPS tanlovi qoladi. Router hozir `driving` rejimida: yuk mashinasi gabariti va yo‘l cheklovlarini tasdiqlamaydi.
 
 ### GPS kuzatuvi
 
@@ -219,7 +222,7 @@ GPS ruxsati bo‘lmasa, joylashuv yangilanmaydi. Ilova yopilganda brauzer GPS’
 3. Qo‘shimcha yuk olishni xohlasangiz **Yo‘l-yo‘lakay qo‘shimcha yuk olaman**ni belgilang.
 4. **Yuklar**dan mos e’lonni tanlab **Transport taklif qilish**ni bosing.
 5. O‘z transportingizni tanlang. Ikkinchi tomon tasdiqlashi kerak.
-6. Tasdiqlanganda uchta o‘lchov ham sig‘imdan ayriladi. Yetkazish tasdiqlanganda yoki ortishdan oldin bekor qilinganda qaytariladi.
+6. Tasdiqlanganda uchta o‘lchov ham tegishli segmentlarda band qilinadi. Yetkazish yoki bekor qilishda barcha faol yuklar bo‘yicha sig‘im qayta hisoblanadi.
 
 ### Dispetcher
 
@@ -234,15 +237,17 @@ GPS ruxsati bo‘lmasa, joylashuv yangilanmaydi. Ilova yopilganda brauzer GPS’
 - Tasdiqlangan, ammo ortilmagan taklifni har ikki tomon bekor qila oladi.
 - Ortilgan yukni oddiy tugma bilan bekor qilib bo‘lmaydi; nizo bo‘lsa administratorga murojaat qiling.
 - Yetkazishni yuk egasi tasdiqlaydi. Ungacha sig‘im band turadi.
-- Marshrut va kelish vaqti bo‘yicha yakuniy kelishuvni tomonlar qiladi. Taklif jo‘natish uchun bir xil shahar nomlari majburiy emas.
+- Shahar nomlari bir xil bo‘lishi shart emas; server koordinatalar, bekatlar ketma-ketligi va jo‘nash vaqti mosligini tekshiradi. Aniq ortish/tushirish vaqtlarini tomonlar kelishadi.
 
-## 8. Yandex xaritasi va ilova yo‘nalishi
+## 8. Ko‘p bekatli yuk va segment sig‘imi
 
-Xarita Yandex Maps JavaScript API 3.0 orqali ko‘rsatiladi. E’lon markerlari, tanlangan yo‘nalish chizig‘i, xaritani mos joyga yaqinlashtirish, tungi rejim va GPS tugmasini E-Logistika frontendining o‘zi boshqaradi.
+Yuk shaklining ikkinchi qadamida **Yukni bir nechta bekatda ortish yoki tushirish**ni belgilang. Har partiyaga nom, ortish/tushirish bekati, vazn, hajm va uzunlik kiriting. Bitta e’londa 24 tagacha partiya bo‘ladi. Partiyalar bitta transport va bitta kelishuv sifatida band qilinadi; har bir partiyani alohida haydovchiga taqsimlash yo‘q.
 
-Faqat **JavaScript API** mahsuloti kerak. Route Details, Geocoder, Tiles yoki boshqa Yandex mahsulotlari bu versiyada ishlatilmaydi. Boshlanish va tugash orasidagi masofa ilovada koordinatalardan hisoblanadi; chiziq taxminiy bo‘lib, avtomobil yo‘li yoki ETA deb ko‘rsatilmaydi.
+Masalan, A–B oralig‘ida 8 tonna tushirilib, B–C oralig‘ida boshqa 8 tonna ortilsa, zarur sig‘im 8 tonna bo‘ladi. Bir vaqtda transportda bo‘ladigan partiyalar yig‘iladi. Hajm va uzunlik ham alohida tekshiriladi. E’lon vazni barcha segmentlar ichidagi eng katta yuklamani bildiradi.
 
-Yandex kabinetidagi kalitning HTTP Referer chekloviga `elogistika.vercel.app` ni kiriting. Protokol, port yoki yo‘l qo‘shmang. Kalit faollashishi va cheklovlar yangilanishi 15 daqiqagacha vaqt olishi mumkin.
+Transportdagi bo‘sh sig‘im eng band segmentga tegishli. Boshqa bo‘sh segmentga mos yuk topilishi mumkin. Server qabul qilish vaqtida sig‘imni qayta tekshiradi: barcha bekatlar ketma-ketligi, 15 km koridor, jo‘nash vaqtlarining 24 soat oralig‘i, kuzov, yuklash, harorat va to‘lov mos bo‘lishi kerak.
+
+Eski e’lonlar saqlanadi: ikki manzil bekatlarga, eski yuk esa bitta partiyaga aylantiriladi. Oldindan qabul qilingan, yangi koridorga mos kelmaydigan buyurtmalar konservativ hisobda butun yo‘nalish sig‘imini band qiladi.
 
 ## 9. Oflayn rejim
 
@@ -270,6 +275,7 @@ Bu jadval kod holatini bildiradi, testdan o‘tganlikni emas.
 | Profil va uch rol | Yozilgan |
 | Neon bazaga e’lon yaratish, ko‘rish, yopish | Yozilgan |
 | Taklif, ikki tomonlama tasdiq, ortish, yetkazish, bekor qilish | Yozilgan |
+| Ko‘p bekat, yuk partiyalari va segment sig‘imi | 008 migratsiya va frontendda yozilgan |
 | Sig‘imni atomar hisoblash va takroriy so‘rovdan himoya | SQL funksiyalarida yozilgan |
 | PostGIS koridor qidiruvi va dogruz saralash | Yozilgan; og‘ish taxminiy, yo‘l bo‘yicha aniq detour emas |
 | Qaytish yuklari | Geografik nomzodlar; yangi reys va kelishuv kerak |
@@ -285,7 +291,8 @@ Bu jadval kod holatini bildiradi, testdan o‘tganlikni emas.
 | Click, Payme, Uzum, escrow, pullik obuna, Boost | Kiritilmagan; provayder shartnomasi va integratsiya kerak |
 | Elektron TTN va ishonchnoma, B2B hisobotlar | Kiritilmagan |
 | PMTiles, oflayn koridor tayllari, Valhalla truck-routing | Kiritilmagan |
-| Parolni tiklash va MFA | Kiritilmagan |
+| Telegram kodi bilan parolni tiklash | Yozilgan |
+| MFA | Kiritilmagan |
 | KYC hujjatlarini avtomatik tekshirish | Kiritilmagan; administrator tasdig‘i mavjud |
 
 Hujjatlardagi pullik tariflar, 500 foydalanuvchilik marketing rejasi va daromad taxminlari biznes g‘oyalari sifatida ko‘rilgan. Ular ishlayotgan mahsulot natijasi yoki avtomatik to‘lov funksiyasi sifatida yozilmagan.
@@ -305,7 +312,8 @@ Hujjatlardagi pullik tariflar, 500 foydalanuvchilik marketing rejasi va daromad 
 | Telegram webhook ishlamaydi | Secret mosligi, HTTPS domen va Vercel Deployment Protection’ni tekshiring; admin tugmasini qayta bosing |
 | Bot `/start`ga javob bermaydi | `TELEGRAM_BOT_USERNAME`, token va secret Production’da ekanini, so‘ng admin paneldagi ulash tugmasi bosilganini tekshiring |
 | Xarita ko‘rinmaydi | JavaScript API kaliti, HTTP Referer, internet va brauzer himoyasini tekshiring |
-| Marshrut yo‘ldan emas | `VITE_YANDEX_ROUTER_API_KEY`ga aynan Route Details API kaliti yozilganini tekshiring |
+| Marshrut yo‘ldan emas | Serverdagi `YANDEX_ROUTER_API_KEY`ga Router API kalitini kiriting |
+| `YANDEX_GEOCODER_API_KEY` | Manzil qidiruvi uchun | Yandex HTTP Geocoder kaliti; `VITE_` qo‘shilmaydi |
 | Dogruz topilmaydi | Sig‘im, uzunlik, kuzov, loading, payment, harorat, 24 soatlik vaqt oralig‘i, 15 km koridor va yo‘nalish tartibini tekshiring |
 | Parol unutilgan | Avtomatik tiklash yo‘q; tasdiqlangan egaga yordam berish uchun alohida tiklash integratsiyasi kerak |
 
@@ -315,7 +323,7 @@ Xato yuborishda token, parol va `DATABASE_URL`ni yashiring. Xato matni, qaysi tu
 
 GitHub’da kerakli faylni almashtirib commit qilsangiz, Vercel avtomatik yangi deploy boshlaydi. Faqat frontend o‘zgarsa Neon SQL’ni qayta bajarish shart emas. Baza strukturasi o‘zgarsa migratsiyani alohida bajaring. Environment Variables o‘zgarsa Redeploy qiling.
 
-`package-lock.json` hozir yo‘q: foydalanuvchi o‘rnatish va test qilmaslikni so‘ragan. Versiyalar `package.json`da diapazon bilan ko‘rsatilgan. Keyinchalik tasdiqlangan deploy muhitida lockfile yaratib repository’ga qo‘shish takrorlanuvchi build uchun tavsiya etiladi.
+`package-lock.json` hali yaratilmagan: npm registriga DNS orqali ulanish amalga oshmadi. Internet ishlaydigan muhitda `npm install`, `npm test`, `npm run build`ni bajaring va yaratilgan lockfile’ni repositoryga qo‘shing. SQL sinovlari alohida bazada `tests/booking-regression.sql` orqali bajariladi.
 
 ## Rasmiy manbalar
 
@@ -325,6 +333,16 @@ GitHub’da kerakli faylni almashtirib commit qilsangiz, Vercel avtomatik yangi 
 - [Telegram Mini App ma’lumotlarini tekshirish](https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app)
 - [Telegram Bot API](https://core.telegram.org/bots/api)
 - [Yandex Maps JavaScript API](https://yandex.ru/maps-api/docs/js-api/)
-- [Yandex JS API marshrut qurish namunasi](https://yandex.ru/maps-api/docs/js-api/examples/cases/building-route.html)
+- [Yandex server Router API javob formati](https://yandex.com/maps-api/docs/router-api/response.html)
 
 Texnik arxitektura va chegaralar: **ARXITEKTURA.md**.
+
+## 2026-11-29 yangilanishini ulash
+
+1. Kodlarni `GITHUB_YUKLASH.cmd` orqali repositoryga yuboring. Yangi `server`, `tests` papkalari va `.github/workflows/verify.yml` ham yuborilsin.
+2. GitHub Actions’da **Verify application** tugashini kuting. U TypeScript/build, 12 ta avtomatik test va alohida PostGIS bazasidagi SQL sinovini bajaradi.
+3. Tekshiruv muvaffaqiyatli tugagach **Neon database** bajarilmagan 005–008 migratsiyalarni qo‘llaydi. Mavjud migratsiyalarni tahrirlamang.
+4. Vercel’da server Router/Geocoder kalitlarini sozlang va migratsiyadan keyin qayta deploy qiling. Shu push uchun Vercel avtomatik deployi bazadan oldin tugashi mumkin; yangi ustunlar yetishmaganda API migratsiya zarurligini bildiradi.
+5. Haqiqiy hisobda kirish, uch bekatli e’lon, qarshi tomon tasdig‘i, yetkazish va admin yopish amallarini sinang.
+
+Bu sessiyada GitHub’ga yuborish, production migratsiya yoki Vercel deploy bajarilmagan. Joriy ish holati: `AUDIT_HOLATI.md`.

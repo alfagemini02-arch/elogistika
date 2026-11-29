@@ -5,9 +5,13 @@ export const vehicles = { labo: 'Damas / Labo', porter: 'Porter / Gazel', isuzu:
 export const payments = { cash: 'Naqd', card: 'Karta (P2P)', bank_vat: 'O‘tkazma · QQS', bank: 'O‘tkazma · QQSsiz' };
 export const states: Record<string,string> = { active: 'Faol', closed: 'Yopilgan', booked: 'Band', pending: 'Javob kutilmoqda', accepted: 'Tasdiqlangan', loaded: 'Yo‘lda', delivered: 'Yetkazildi', cancelled: 'Bekor qilingan' };
 export type Point = [number, number];
+export type Stop = { label:string; point:Point; note:string };
+export type CargoLot = { title:string; pickup_stop:number; dropoff_stop:number; weight:number; volume:number; length:number };
 export const cities: Record<string, Point> = { Toshkent: [69.2401,41.2995], Samarqand: [66.9597,39.6542], Buxoro: [64.4286,39.7681], Jizzax: [67.8422,40.1158], Guliston: [68.7842,40.4897], 'Qo‘qon': [70.9428,40.5286], 'Farg‘ona': [71.7864,40.3864], Andijon: [72.3442,40.7821], Namangan: [71.6726,40.9983], Navoiy: [65.3792,40.1039], Qarshi: [65.7887,38.8606], Termiz: [67.2783,37.2242], Urganch: [60.6312,41.5506], Nukus: [59.6103,42.4619], Angren: [70.1436,41.0167] };
 export type User = { id: string; name: string; role: keyof typeof roles; phone: string; phone_verified: boolean; onboarding_complete: boolean; has_password: boolean; verified: boolean; admin: boolean; telegram_id?: string; telegram_username?: string; tracking_trip?: string | null };
 export type Listing = {
+  stops?: Stop[];
+  cargo_lots?: CargoLot[];
   id: string; owner_id: string; kind: 'cargo' | 'truck'; title: string; origin: string; destination: string;
   pickup: Point; dropoff: Point; position: Point; route: Point[]; route_kind: 'road' | 'approximate'; distance_km: number;
   weight: number; volume: number; length: number; free_weight: number; free_volume: number; free_length: number;
@@ -16,9 +20,30 @@ export type Listing = {
   dogruz: boolean; urgent: boolean; status: string; description: string; owner_name: string; owner_role: keyof typeof roles;
   verified: boolean; rating?: number; phone?: string; plate: string; loading: 'rear' | 'side' | 'top'; temp_min?: number | null; temp_max?: number | null;
 };
-export type Booking = { id: string; cargo_id: string; truck_id: string; requester_id: string; cargo_owner: string; truck_owner: string; status: string; cargo_title: string; origin: string; destination: string; price: number; truck_title: string; created_at: string; reviewed?: boolean };
+export type Booking = { id: string; cargo_id: string; truck_id: string; requester_id: string; cargo_owner: string; truck_owner: string; status: string; cargo_title: string; origin: string; destination: string; price: number; truck_title: string; created_at: string; reviewed?: boolean; cargo_lot_count?:number };
 export const pointSchema = z.tuple([z.number().min(55).max(74), z.number().min(36).max(46)]);
+export const stopSchema = z.object({label:z.string().trim().min(2).max(100),point:pointSchema,note:z.string().trim().max(300).default('')});
+export const cargoLotSchema = z.object({
+  title:z.string().trim().min(2).max(120),pickup_stop:z.number().int().min(0).max(11),dropoff_stop:z.number().int().min(1).max(11),
+  weight:z.number().positive().max(100),volume:z.number().positive().max(300),length:z.number().positive().max(30)
+});
+export function lotPeak(lots:CargoLot[],stopCount:number){
+  const peak={weight:0,volume:0,length:0};
+  for(let segment=0;segment<stopCount-1;segment++){
+    const load=lots.filter(l=>l.pickup_stop<=segment&&l.dropoff_stop>segment);
+    for(const key of ['weight','volume','length'] as const)peak[key]=Math.max(peak[key],load.reduce((sum,l)=>sum+l[key],0));
+  }
+  return peak;
+}
+export function listingStops(value:Pick<Listing,'stops'|'origin'|'destination'|'pickup'|'dropoff'>):Stop[]{
+  return value.stops?.length?value.stops:[{label:value.origin,point:value.pickup,note:''},{label:value.destination,point:value.dropoff,note:''}];
+}
+export function listingLots(value:Pick<Listing,'cargo_lots'|'stops'|'title'|'weight'|'volume'|'length'>):CargoLot[]{
+  return value.cargo_lots?.length?value.cargo_lots:[{title:value.title,pickup_stop:0,dropoff_stop:(value.stops?.length||2)-1,weight:value.weight,volume:value.volume,length:value.length}];
+}
 export const listingSchema = z.object({
+  stops:z.array(stopSchema).min(2).max(12).optional(),
+  cargo_lots:z.array(cargoLotSchema).min(1).max(24).optional(),
   id: z.uuid(), kind: z.enum(['cargo','truck']), title: z.string().trim().min(3).max(120),
   origin: z.string().trim().min(2).max(100), destination: z.string().trim().min(2).max(100), pickup: pointSchema, dropoff: pointSchema,
   weight: z.number().positive().max(100), volume: z.number().positive().max(300), length: z.number().positive().max(30),
@@ -28,6 +53,16 @@ export const listingSchema = z.object({
   dogruz: z.boolean(), urgent: z.boolean(), description: z.string().trim().max(1500), plate: z.string().trim().max(20),
   loading: z.enum(['rear','side','top']), temp_min: z.number().min(-40).max(40).nullable(), temp_max: z.number().min(-40).max(40).nullable()
 }).superRefine((v, ctx) => {
+  const stops=listingStops(v);
+  if(distance(stops[0].point,v.pickup)>.001||distance(stops[stops.length-1].point,v.dropoff)>.001||stops[0].label!==v.origin||stops[stops.length-1].label!==v.destination)
+    ctx.addIssue({code:'custom',path:['stops'],message:'Birinchi va oxirgi bekat e’lon manzillari bilan mos bo‘lsin.'});
+  stops.slice(1).forEach((stop,index)=>{if(distance(stops[index].point,stop.point)<.05)ctx.addIssue({code:'custom',path:['stops',index+1],message:'Ketma-ket bekatlar kamida 50 metr farq qilsin.'});});
+  if(v.kind==='truck'&&v.cargo_lots)ctx.addIssue({code:'custom',path:['cargo_lots'],message:'Yuk partiyalari faqat yuk e’lonida kiritiladi.'});
+  if(v.cargo_lots){
+    v.cargo_lots.forEach((lot,index)=>{if(lot.pickup_stop>=lot.dropoff_stop||lot.dropoff_stop>=stops.length)ctx.addIssue({code:'custom',path:['cargo_lots',index],message:'Tushirish bekati ortish bekatidan keyin bo‘lsin.'});});
+    const peak=lotPeak(v.cargo_lots,stops.length);
+    for(const key of ['weight','volume','length'] as const)if(Math.abs(v[key]-peak[key])>.000001)ctx.addIssue({code:'custom',path:[key],message:'Sig‘im yuk partiyalarining segment bo‘yicha eng katta yig‘indisiga teng bo‘lsin.'});
+  }
   if (distance(v.pickup,v.dropoff)<1) ctx.addIssue({code:'custom',message:'Jo‘nash va manzil kamida 1 km farq qilsin.'});
   if (v.temp_min != null && v.temp_max != null && v.temp_min>v.temp_max) ctx.addIssue({code:'custom',message:'Harorat oralig‘i noto‘g‘ri.'});
   if (v.body==='ref' && (v.temp_min==null || v.temp_max==null)) ctx.addIssue({code:'custom',message:'Sovutkich uchun harorat oralig‘ini kiriting.'});
@@ -40,15 +75,15 @@ export function project(p:Point,route:Point[]) {
   for(let i=0;i<route.length-1;i++){const a=route[i],b=route[i+1],c=Math.cos(p[1]*Math.PI/180);const dx=(b[0]-a[0])*c,dy=b[1]-a[1];const t=Math.max(0,Math.min(1,(((p[0]-a[0])*c*dx)+(p[1]-a[1])*dy)/(dx*dx+dy*dy||1)));const d=distance(p,[a[0]+(b[0]-a[0])*t,a[1]+dy*t]);if(d<best){best=d;along=total+lengths[i]*t;}total+=lengths[i];}
   return {offset:best,fraction:full?along/full:0};
 }
-export function matchCargo(truck:Listing,cargo:Listing,radius=15) {
+export function matchCargo(truck:Listing,cargo:Listing,radius=15,segmentCapacityChecked=false) {
   if(truck.kind!=='truck'||cargo.kind!=='cargo'||!truck.dogruz||!cargo.dogruz||cargo.status!=='active'||truck.status!=='active'||truck.owner_id===cargo.owner_id) return null;
   if(new Date(cargo.expires_at).getTime()<Date.now()||new Date(truck.expires_at).getTime()<Date.now())return null;
-  if(cargo.weight>truck.free_weight||cargo.volume>truck.free_volume||cargo.length>truck.free_length||cargo.body!==truck.body||cargo.loading!==truck.loading||cargo.payment!==truck.payment)return null;
+  if(cargo.weight>(segmentCapacityChecked?truck.weight:truck.free_weight)||cargo.volume>(segmentCapacityChecked?truck.volume:truck.free_volume)||cargo.length>(segmentCapacityChecked?truck.length:truck.free_length)||cargo.body!==truck.body||cargo.loading!==truck.loading||cargo.payment!==truck.payment)return null;
   if(cargo.body==='ref'&&(truck.temp_min==null||truck.temp_max==null||cargo.temp_min==null||cargo.temp_max==null||truck.temp_min>cargo.temp_min||truck.temp_max<cargo.temp_max)) return null;
   if(Math.abs(new Date(cargo.departure).getTime()-new Date(truck.departure).getTime())>24*3600000)return null;
-  const a=project(cargo.pickup,truck.route),b=project(cargo.dropoff,truck.route),now=project(truck.position,truck.route);
-  if(a.offset>radius||b.offset>radius||b.fraction<=a.fraction||a.fraction<now.fraction-0.02)return null;
-  return {cargo,detour:Math.round((a.offset+b.offset)*2*10)/10,approximate:true};
+  const projected=listingStops(cargo).map(stop=>project(stop.point,truck.route)),now=project(truck.position,truck.route);
+  if(projected.some((p,index)=>p.offset>radius||(index>0&&p.fraction<=projected[index-1].fraction))||projected[0].fraction<now.fraction-0.02)return null;
+  return {cargo,detour:Math.round(projected.reduce((sum,p)=>sum+p.offset,0)*20)/10,approximate:true};
 }
 export const money=(n:number)=>new Intl.NumberFormat('uz-UZ').format(n);
 export const prettyDate=(s:string)=>new Intl.DateTimeFormat('uz-UZ',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Tashkent'}).format(new Date(s));

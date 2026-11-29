@@ -16,6 +16,7 @@ type YandexApi={
  YMapDefaultSchemeLayer:new (...args:any[])=>YEntity;
  YMapDefaultFeaturesLayer:new (...args:any[])=>YEntity;
  YMapMarker:new (...args:any[])=>YEntity;
+ YMapListener:new (...args:any[])=>YEntity;
  YMapFeature:new (...args:any[])=>YEntity;
  route?:(options:{points:Point[];type:'driving';bounds?:boolean})=>Promise<{toRoute:()=>{geometry:{coordinates:Point[]};properties?:{bounds?:[Point,Point]}}}[]>;
  getDefaultConfig?:()=>{setApikeys:(keys:{router:string})=>void};
@@ -41,7 +42,7 @@ function loadUzbekistanBorder(){
  return borderLoader;
 }
 
-function loadYandexMaps(key:string){
+export function loadYandexMaps(key:string){
  if(yandexGlobal())return yandexGlobal()!.ready.then(()=>yandexGlobal()!);
  if(yandexLoader)return yandexLoader;
  yandexLoader=new Promise<YandexApi>((resolve,reject)=>{
@@ -51,7 +52,7 @@ function loadYandexMaps(key:string){
   script.onload=async()=>{const api=yandexGlobal();if(!api){reject(new Error('Yandex Maps API yuklanmadi.'));return;}try{await api.ready;resolve(api);}catch{reject(new Error('Yandex Maps API ishga tushmadi.'));}};
   script.onerror=()=>reject(new Error('Yandex Maps API fayli yuklanmadi. API kaliti va domen cheklovini tekshiring.'));
   document.head.appendChild(script);
- });
+ }).catch(error=>{yandexLoader=null;throw error;});
  return yandexLoader;
 }
 
@@ -74,7 +75,6 @@ export default function LogisticsMap({items,selected,onSelect,dark}:{items:Listi
   let active=true;
   loadYandexMaps(key).then(ymaps=>{
    if(!active||!root.current)return;
-   const routerKey=String(import.meta.env.VITE_YANDEX_ROUTER_API_KEY||'').trim();if(routerKey&&ymaps.getDefaultConfig)ymaps.getDefaultConfig().setApikeys({router:routerKey});
    api.current=ymaps;
    const instance=new ymaps.YMap(root.current,{location:{center:[66.8,40.7],zoom:6.2},theme:dark?'dark':'light',zoomRange:{min:4,max:18},worldOptions:{cyclicalX:false,cyclicalY:false}},[
     new ymaps.YMapDefaultSchemeLayer({}),new ymaps.YMapDefaultFeaturesLayer({})
@@ -107,9 +107,7 @@ export default function LogisticsMap({items,selected,onSelect,dark}:{items:Listi
   if(!selected||selected.route.length<2)return;
   let active=true;
   const draw=(points:Point[],road:boolean)=>{if(!active)return;const strokes=road?[{color:'rgba(255,255,255,.92)',width:10},{color:'#087f51',width:5}]:[{color:'rgba(255,255,255,.85)',width:9},{color:'#087f51',width:4,dash:[10,8]}];const feature=new ymaps.YMapFeature({id:'selected-route',geometry:{type:'LineString',coordinates:points},style:{stroke:strokes,simplificationRate:0}});route.current=feature;instance.addChild(feature);instance.update({location:{bounds:routeBounds(points),duration:600,easing:'ease-in-out'}});};
-  const routerKey=String(import.meta.env.VITE_YANDEX_ROUTER_API_KEY||'').trim();
-  if(routerKey&&ymaps.route){ymaps.route({points:[selected.pickup,selected.dropoff],type:'driving',bounds:true}).then(routes=>{const road=routes[0]?.toRoute();if(!road?.geometry.coordinates.length)throw new Error('Yo‘l topilmadi.');draw(road.geometry.coordinates,true);setMessage('');}).catch(()=>{draw(selected.route,false);setMessage('Avtomobil yo‘li olinmadi. Hozircha taxminiy yo‘nalish ko‘rsatildi.');});}
-  else{draw(selected.route,false);setMessage('Yo‘llar ustidan marshrut uchun VITE_YANDEX_ROUTER_API_KEY ni sozlang.');}
+  draw(selected.route,selected.route_kind==='road');
   return()=>{active=false;};
  },[selected?.id,selected?.route,selected?.route_kind,ready]);
 

@@ -1,0 +1,82 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const path=require('node:path');
+const fs=require('node:fs');
+// The fallback runner uses actual locally installed TypeScript and Zod.
+// No fake database, network or browser implementation is used by these tests.
+const modules=process.env.LOCAL_NODE_MODULES||path.resolve('node_modules');
+const ts=require(path.join(modules,'typescript'));
+const Module=require('node:module');
+const original=Module._resolveFilename;
+Module._resolveFilename=function(name,parent,...rest){
+ if(name==='zod')return original.call(this,path.join(modules,'zod'),parent,...rest);
+ return original.call(this,name,parent,...rest);
+};
+require.extensions['.ts']=(module,filename)=>{
+ const source=fs.readFileSync(filename,'utf8');
+ const output=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}});
+ module._compile(output.outputText,filename);
+};
+const {listingSchema,listingStops,listingLots,lotPeak,matchCargo}=require('../src/domain.ts');
+const {road,parseRoadResponse}=require('../server/routing.ts');
+const stops=[{label:'A ombor',point:[65,40],note:''},{label:'B ombor',point:[66,40],note:''},{label:'C ombor',point:[67,40],note:''}];
+const lot=(pickup_stop,dropoff_stop,weight=8,volume=10,length=3)=>({title:'Mahsulot',pickup_stop,dropoff_stop,weight,volume,length});
+const input={id:'00000000-0000-4000-8000-000000000001',kind:'cargo',title:'Sinov yuki',origin:stops[0].label,destination:stops[2].label,pickup:stops[0].point,dropoff:stops[2].point,stops,
+ weight:8,volume:10,length:3,body:'tent',vehicle:'fura',payment:'cash',price:100000,payment_term:'Yetkazilganda',departure:new Date(Date.now()+3600000).toISOString(),dogruz:true,urgent:false,description:'',plate:'',loading:'rear',temp_min:null,temp_max:null};
+
+test('sequential lots reuse capacity at the unload/load boundary',()=>{
+ assert.deepEqual(lotPeak([lot(0,1),lot(1,2)],3),{weight:8,volume:10,length:3});
+ assert.equal(listingSchema.safeParse({...input,cargo_lots:[lot(0,1),lot(1,2)]}).success,true);
+});
+test('overlapping lots add all three dimensions independently',()=>{
+ assert.deepEqual(lotPeak([lot(0,2,8,4,2),lot(1,2,3,10,5)],3),{weight:11,volume:14,length:7});
+ assert.equal(listingSchema.safeParse({...input,cargo_lots:[lot(0,2),lot(1,2)]}).success,false);
+});
+test('reject reversed, missing and out of range lot stops',()=>{
+ for(const bad of [lot(1,1),lot(2,1),lot(0,3),lot(-1,2)])assert.equal(listingSchema.safeParse({...input,cargo_lots:[bad]}).success,false);
+});
+test('reject mismatched endpoints and duplicate adjacent stops',()=>{
+ assert.equal(listingSchema.safeParse({...input,pickup:[64,40]}).success,false);
+ assert.equal(listingSchema.safeParse({...input,origin:'Boshqa nom'}).success,false);
+ assert.equal(listingSchema.safeParse({...input,stops:[stops[0],stops[0],stops[2]]}).success,false);
+});
+test('truck cannot submit cargo lots',()=>{
+ assert.equal(listingSchema.safeParse({...input,kind:'truck',cargo_lots:[lot(0,2)]}).success,false);
+});
+test('legacy cargo uses one lot and two endpoint stops without data loss',()=>{
+ const legacy={...input,stops:undefined};
+ assert.equal(listingSchema.safeParse(legacy).success,true);
+ assert.equal(listingStops(legacy).length,2);
+ assert.deepEqual(listingLots(legacy),[{...lot(0,1),title:input.title}]);
+});
+const listing={...input,owner_id:'shipper',status:'active',expires_at:new Date(Date.now()+86400000).toISOString(),position:stops[0].point,route:stops.map(s=>s.point),free_weight:8,free_volume:10,free_length:3};
+const truck={...listing,kind:'truck',owner_id:'driver',weight:20,volume:60,length:13,free_weight:0,free_volume:0,free_length:0};
+test('server-verified segment capacity is not rejected by global minimum',()=>{
+ assert.equal(matchCargo(truck,listing),null);
+ assert.ok(matchCargo(truck,listing,15,true));
+});
+test('matching checks intermediate stops and their order',()=>{
+ assert.equal(matchCargo(truck,{...listing,stops:[stops[0],{...stops[1],point:[66,42]},stops[2]]},15,true),null);
+ assert.equal(matchCargo(truck,{...listing,stops:[stops[1],stops[0],stops[2]]},15,true),null);
+});
+test('matching rejects incompatible loading, temperature and departure',()=>{
+ assert.equal(matchCargo(truck,{...listing,loading:'side'},15,true),null);
+ assert.equal(matchCargo({...truck,body:'ref',temp_min:-10,temp_max:0},{...listing,body:'ref',temp_min:-20,temp_max:0},15,true),null);
+ assert.equal(matchCargo(truck,{...listing,departure:new Date(Date.now()+3*86400000).toISOString()},15,true),null);
+});
+const data={route:{legs:[{status:'OK',steps:[{length:85000,polyline:{points:[[40,65],[40,66]]}},{duration:30}]},{status:'OK',steps:[{length:85000,polyline:{points:[[40,66],[40,67]]}}]}]}};
+test('routing swaps coordinates, deduplicates boundaries and accepts waiting steps',()=>{
+ assert.deepEqual(parseRoadResponse(data,stops.map(s=>s.point)),{route:[[65,40],[66,40],[67,40]],route_kind:'road',distance_km:170});
+});
+test('routing rejects missing legs, invalid geometry and partial routes',()=>{
+ for(const invalid of [{},{route:{legs:[]}},{route:{legs:[{status:'FAIL',steps:[]}]}}])assert.equal(parseRoadResponse(invalid,stops.map(s=>s.point)),null);
+ const bad=structuredClone(data);bad.route.legs[0].steps[0].polyline.points[0][0]=NaN;
+ assert.equal(parseRoadResponse(bad,stops.map(s=>s.point)),null);
+});
+test('missing key, provider failure and network errors preserve every waypoint',async()=>{
+ const points=stops.map(s=>s.point);
+ for(const fetcher of [async()=>({ok:false}),async()=>{throw new Error('Offline');},async()=>({ok:true,json:async()=>({})})]){
+  const result=await road(points,'test-key',fetcher);assert.equal(result.route_kind,'approximate');assert.deepEqual(result.route,points);
+ }
+ const result=await road(points,'',async()=>{throw new Error('must not call');});assert.equal(result.route_kind,'approximate');
+});

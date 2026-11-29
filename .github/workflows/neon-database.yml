@@ -1,7 +1,9 @@
 name: Neon database
 
 on:
-  push:
+  workflow_run:
+    workflows: [Verify application]
+    types: [completed]
     branches: [main]
   workflow_dispatch:
 
@@ -14,6 +16,11 @@ permissions:
 
 jobs:
   migrate:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
     name: Create Neon project and apply migrations
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -21,6 +28,8 @@ jobs:
     steps:
       - name: Download repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
       - name: Use Node.js
         uses: actions/setup-node@v4
@@ -29,6 +38,9 @@ jobs:
 
       - name: Install project dependencies
         run: npm install --ignore-scripts --no-audit --no-fund
+
+      - name: Check application before migration
+        run: npm test && npm run build
 
       - name: Provision Neon and migrate database
         run: node scripts/neon-deploy.mjs

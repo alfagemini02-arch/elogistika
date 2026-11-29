@@ -1,0 +1,43 @@
+# Audit tuzatishlari — davom ettirish holati
+
+Sana: 2026-11-29. Ish mavjud loyiha papkasida davom ettirildi. GitHub/Vercel/Neon production o‘zgartirilmadi.
+
+## Kodga kiritildi
+
+- Frontend va API e’lon sxemalari birlashtirildi: `src/domain.ts`.
+- 2–12 ta bekat, 1–24 ta yuk partiyasi; indeks va sig‘im yig‘indisi serverda tekshiriladi.
+- `008_cargo_lots_and_booking_integrity.sql`: segment sig‘imi, eski e’lonlarni moslash, eski buyurtma sig‘imini saqlash, qayta hisoblash, yagona satr qulf tartibi.
+- Qarshi tomon qabul qilishi, vaqt/marshrut/telefon/jihoz tekshiruvi, yetkazish va bekor qilish cheklovlari saqlandi.
+- Admin yopishi va bekor qilishi audit yozuvi bilan bir tranzaksiyaga o‘tkazildi.
+- Server Router API va HTTP Geocoder kalitlari alohida qilindi; xarita saqlangan geometriyadan foydalanadi.
+- Shahar tanlovi bekat koordinatasini yangilaydi. GPS kechikkan javobi boshqa bekatni o‘zgartirmaydi. Eski marshrut javobi yangi bekatlar ustiga yozilmaydi.
+- Yuk partiyalari shakli, bekatlar/mo‘ljallar/partiyalar tafsiloti, mobil va tungi ranglar moslandi.
+- Haqiqiy feed uchun takroriy frontend filtri olib tashlandi. Qo‘shimcha yuklangan natijalar keyingi yangilanishda saqlanadi; limit 1000, filtr bo‘yicha kesh ajratilgan.
+- O‘rnatish hujjatlari va CI tekshiruvlari yangilandi.
+
+## Bajarilgan tekshiruv
+
+`LOCAL_NODE_MODULES` orqali shu kompyuterdagi mavjud TypeScript/Zod paketlaridan foydalanildi.
+
+- `npm test`: 12 ta test, 12 tasi muvaffaqiyatli.
+- `node scripts/check-local.cjs`: 0 diagnostika. Bu yordamchi tekshiruv; Neon/Dexie uchun stub deklaratsiyalari bor, to‘liq dependency/build tekshiruvi emas.
+- `npm run build`: mahalliy paketlar o‘rnatilmagani sababli `tsc is not recognized` xatosi bilan to‘xtadi; build tayyorlanmadi.
+- `npm install --ignore-scripts --no-audit --no-fund --fetch-retries=0 --fetch-timeout=20000`: `ENOTFOUND registry.npmjs.org`. Paket o‘rnatish va lockfile yaratish amalga oshmadi.
+
+## Bajarilmagan tekshiruvlar
+
+To‘liq `npm run build`, brauzerda ishlash, PostgreSQL/PostGIS migratsiya va tranzaksiya sinovlari, parallel booking yuklamasi, haqiqiy Telegram/Yandex integratsiyasi. Ular muvaffaqiyatli o‘tdi degan da’vo yo‘q.
+
+`tests/booking-regression.sql` izolyatsiyalangan bazada sig‘im, ketma-ket yuklar, idempotentlik, vakolatlar, yopish va eski buyurtmalarni tekshirish uchun yozildi. `.github/workflows/verify.yml` toza PostGIS bazasida uni ishga tushiradi. CI hali ushbu sessiyada ishga tushirilmagan.
+
+## Ishga tushirishda zarur
+
+1. Internet ishlaydigan muhitda paketlarni o‘rnating, test va buildni bajaring; lockfile’ni saqlang.
+2. Yangi fayllar bilan kodni repositoryga yuboring; `Verify application` natijasini tekshiring.
+3. `Neon database` orqali bajarilmagan 005–008 migratsiyalar qo‘llansin. Eski 001–007 fayllar o‘zgartirilmagan.
+4. Vercel’da `YANDEX_ROUTER_API_KEY` va `YANDEX_GEOCODER_API_KEY` server o‘zgaruvchilarini kiriting. `VITE_YANDEX_MAPS_API_KEY` brauzer xaritasi uchun qoladi.
+5. Migratsiyadan keyin Vercel qayta deployi va haqiqiy hisoblarda yakuniy sinov kerak.
+
+## Cheklovlar
+
+Partiyalar bir transportga bitta booking sifatida beriladi; alohida tashuvchilarga bo‘lib berish yoki partiya bo‘yicha qisman yetkazish holati yo‘q. Router umumiy avtomobil yo‘lini beradi, yuk avtomobili gabarit cheklovlarini kafolatlamaydi. O‘zini kesuvchi/yopiq qaytish yo‘llari uchun segment proyeksiyasi alohida rivojlantirilishi kerak. Production deploy bu vazifada amalga oshirilmadi.

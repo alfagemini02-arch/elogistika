@@ -21,8 +21,8 @@ export async function adminApi<T>(action:string,method='GET',body?:unknown,param
 type QueueItem={id:string;userId:string;action:'bookings'|'gps';method:string;body:unknown;created:number;error?:string;attempts:number;retryAt:number};
 const db=new Dexie('yolyuk-offline') as Dexie & { outbox:EntityTable<QueueItem,'id'>; cache:EntityTable<{key:string;items:Listing[];demo:boolean;at:number},'key'> };
 db.version(1).stores({outbox:'id,userId,created',cache:'key'});
-export async function cacheListings(items:Listing[],demo:boolean){try{await db.cache.put({key:'public',items,demo,at:Date.now()});}catch{/* private browsing may disable IndexedDB */}}
-export async function cachedListings(){try{return await db.cache.get('public');}catch{return undefined;}}
+export async function cacheListings(items:Listing[],demo:boolean,key='public'){try{await db.cache.put({key,items,demo,at:Date.now()});}catch{/* private browsing may disable IndexedDB */}}
+export async function cachedListings(key='public'){try{return await db.cache.get(key);}catch{return undefined;}}
 export async function queueAction(userId:string,action:QueueItem['action'],body:unknown){
  const b=body as {event_id?:string;id?:string};const id=b.event_id||crypto.randomUUID();
  if(action==='gps')await db.outbox.where('userId').equals(userId).filter(v=>v.action==='gps'&&(v.body as {id:string}).id===b.id).delete();

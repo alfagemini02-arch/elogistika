@@ -1,132 +1,71 @@
-# E-Logistika: arxitektura va ishlash prinsiplari
+# E-Logistika: arxitektura va amaldagi cheklovlar
 
-## Tanlangan tuzilma
+2026-11-29 holati.
 
-Frontend: React + TypeScript + Vite. Xarita: Yandex Maps JavaScript API 3.0; marker, yo‘nalish va masofa mantiqi ilovaning o‘zida. Backend: barcha endpointlarni saqlaydigan bitta `api/handler.ts` Vercel Node Function. Baza: Neon PostgreSQL, PostGIS va SQL funksiyalar. Brauzer oflayn navbati: Dexie/IndexedDB.
+## Tuzilma
 
-Hujjatlardagi Fastify/Redis/WebSocket monorepozitoriysi foydalanuvchining sodda papka va Vercel talabi sababli ko‘chirilmagan. Mavjud tanlov doimiy processga tayanmaydi: ekrandagi ro‘yxat har 30 soniyada so‘raladi; yashirin sahifada so‘rovlar kamaytiriladi. Bu millisekundli realtime emas. Vercel imkoniyatlari o‘zgarishi mumkin; polling tanlovi uzoq yashovchi ulanish va qo‘shimcha infratuzilmani talab qilmaslik uchun qilingan.
+Frontend React, TypeScript va Vite asosida. `api/handler.ts` Vercel Node Function barcha API amallariga xizmat qiladi. Baza Neon PostgreSQL + PostGIS. Oflayn navbat Dexie/IndexedDB’da. Yandex Maps JavaScript API 3.0 brauzer xaritasini ko‘rsatadi; `server/routing.ts` server Router API javobini tekshiradi. Qo‘shimcha doimiy server, Redis yoki WebSocket yo‘q.
 
-## Oqim
+`src/domain.ts` frontend va server uchun bir xil Zod sxemalari, bekatlar, yuk partiyalari va moslik hisobini beradi. API ichidagi eski takroriy sxema olib tashlangan. Asosiy ro‘yxat 30 soniyada yangilanadi; qidiruvda qisqa kechikish ortiqcha so‘rovlarni kamaytiradi.
 
-1. Brauzer `/api?action=config`dan demo va integratsiya holatini oladi.
-2. Ochiq e’lonlar `/api?action=listings`dan keladi. Neon ulanmasa, faqat belgilangan demo e’lonlar qaytadi. Neon ulangan, ammo ishlamayotgan bo‘lsa, tizim yashirincha demo rejimga o‘tmaydi.
-3. Kirishda server yangi tasodifiy sessiya tokeni beradi. Bazada tokenning SHA-256 xeshi, brauzerda `sessionStorage`dagi asl token saqlanadi.
-4. Keyingi himoyalangan so‘rovlarda `Authorization: Bearer ...` yuboriladi. Sessiya 7 kun amal qiladi; tab yopilganda brauzerdagi token yo‘qolishi mumkin.
-5. E’lon shakli Zod orqali serverda tekshiriladi. Rol, telefon, sanalar va koordinata oralig‘i ham tekshiriladi.
-6. Baza koordinatalar orasidagi taxminiy chiziqni saqlaydi. E’lon tanlanganda brauzer Yandex Router’dan avtomobil yo‘li geometriyasini olib, xaritada yo‘llar ustidan chizadi; Router ishlamasa saqlangan punktir chiziqqa qaytadi.
-7. Takliflar `offer_booking`, holat o‘zgarishlari `change_booking` SQL funksiyalari ichida bajariladi.
-8. Xarita va kabinet navbatdagi yangilanishda yangi holatni oladi.
+## E’lon, bekat va yuk partiyasi
 
-## Baza jadvallari
+`listings.stops` 2–12 ta tartiblangan `{label, point, note}` obyektidan iborat. Koordinata `[longitude, latitude]` formatida. Birinchi/oxirgi bekat e’lonning manzili va koordinatalariga teng bo‘lishi shart. Ketma-ket nuqtalar kamida 50 metr, boshlanish va tugash kamida 1 km farq qiladi. Yopiq aylana reys hozir qabul qilinmaydi; qaytishga alohida e’lon kerak.
 
-| Jadval | Mazmuni |
-| --- | --- |
-| `users` | Telefon, Telegram identifikatori, rol, profil, telefon/onboarding/admin/tasdiq/blok holati, tanlangan GPS reysi |
-| `sessions` | Xeshlangan token va amal muddati |
-| `phone_verifications` | Web ro‘yxatdan o‘tish uchun bir martalik Telegram deep-link, kod va amal muddati |
-| `telegram_states` | Botdagi telefon/ism/tasdiqlash qadamining vaqtinchalik holati |
-| `telegram_updates` | Telegram webhook update ID’lari bo‘yicha takroriy ishlashdan himoya |
-| `listings` | Yuk va transport e’lonlari, koordinatalar, marshrut, sig‘im, narx va vaqt |
-| `bookings` | Yuk–transport kelishuvi va uning bosqichi |
-| `events` | Foydalanuvchi + UUID bo‘yicha bajarilgan holat amallari |
-| `reviews` | Yetkazilgan kelishuv bo‘yicha bir martalik ikki tomonlama baho |
-| `reports` | E’lon bo‘yicha shikoyatlar |
-| `rate_limits` | Auth, kontakt va yozish so‘rovlarining bazadagi cheklagichi |
+`listings.cargo_lots` yuk uchun 1–24 ta `{title, pickup_stop, dropoff_stop, weight, volume, length}` obyektidir. Bekat indekslari noldan boshlanadi. Tushirish indeksi ortish indeksidan katta. Barcha partiyalar bitta transportga, bitta booking sifatida band qilinadi. Har partiyaning alohida holati yoki alohida tashuvchisi yo‘q; “barcha partiyalar ortildi/yetkazildi” tasdig‘i umumiy.
 
-Soddalik uchun alohida `vehicles` jadvali yo‘q: transport e’loni ayni reys va unga ajratilgan sig‘imni ifodalaydi. Alohida park boshqaruvi keyingi evolyutsiya. Bitta avtomobil uchun takroriy e’lon berilishini davlat raqami orqali global taqiqlash yo‘q; operator buni nazorat qilishi kerak.
+Vazn, hajm va uzunlik mustaqil hisoblanadi. Yuk e’lonidagi ushbu uch qiymat har segmentdagi bir vaqtda tashiladigan partiyalar yig‘indilarining eng katta qiymatiga teng. Server mijoz yuborgan yig‘indini qayta tekshiradi. Partiyalar bo‘lmasa eski ikki manzilli e’lon kabi bitta partiya tuziladi. Transport e’lonida yuk partiyasi bo‘lmaydi.
 
-## Tranzaksiya va sig‘im
+Eski 001–007 migratsiyalar o‘zgartirilmagan. 008 migratsiya yuk partiyalarini qo‘shadi va booking funksiyalarini yangilaydi. 005 migratsiya eski e’lon manzillaridan bekatlar yaratadi. Mavjud yozuvlar o‘chirilmaydi.
 
-`offer_booking` ikkala e’lon satrini ID bo‘yicha tartiblab `FOR UPDATE` bilan qulflaydi. E’lon turi, egalik, holat, muddat, moslik va sig‘imni tekshirib pending taklif yaratadi. Shu juftlikning bir nechta faol taklifi qisman UNIQUE indeks bilan cheklanadi.
+## Marshrut va moslik
 
-`change_booking` avval user/event kaliti uchun tranzaksion advisory lock, keyin booking satri va e’lon satrlarini qulflaydi. Natija `events`ga yozilishi, booking holati va sig‘im o‘zgarishi bitta tranzaksiya ichida sodir bo‘ladi. Tranzaksiya xato bo‘lsa hammasi rollback bo‘ladi.
+Server `YANDEX_ROUTER_API_KEY` orqali barcha bekatlarni Router API’ga beradi. Javobdagi `[latitude, longitude]` koordinatalari dastur formatiga aylantiriladi. Qisman, xato yoki yaroqsiz javob bazaga avtomobil yo‘li sifatida saqlanmaydi. Kalit/xizmat bo‘lmasa, barcha bekatlar bo‘yicha taxminiy chiziq qaytariladi. Ushbu holat xaritada punktir va izoh bilan ko‘rsatiladi.
 
-Ruxsat etilgan yo‘l:
+Xarita, PostGIS qidiruvi va sig‘im hisobi bir xil saqlangan geometriyadan foydalanadi. Brauzer qayta routing so‘rovi yubormaydi. `YANDEX_GEOCODER_API_KEY` faqat serverda, autentifikatsiyali manzil qidiruvi uchun; `VITE_YANDEX_MAPS_API_KEY` brauzerda ishlatiladi. Kalitlarni tegishli provayder mahsuloti va muhitga mos cheklash kerak.
 
-```text
-pending -- qarshi tomon --> accepted -- haydovchi --> loaded -- yuk egasi --> delivered
-   \                          \
-    +--> cancelled             +--> cancelled
-```
+`cargo_route_compatible` barcha yuk bekatlarini transport chizig‘iga proyeksiyalaydi; 15 km koridor va ketma-ketlik tekshiriladi. `cargo_intervals` har partiyaning transportdagi boshlanish/tugash ulushini beradi. Murakkab o‘zini kesuvchi yoki bir nuqtaga qaytadigan yo‘llarda eng yaqin proyeksiya noto‘g‘ri segmentni tanlashi mumkin; bunday marshrutlarni alohida reyslarga ajratish kerak. Taxminiy chiziqda koridor natijasi ham taxminiy.
 
-`accepted`da vazn, hajm va uzunlik ayriladi. `delivered`da yoki `accepted → cancelled`da qaytariladi. `pending → cancelled` sig‘imni o‘zgartirmaydi. DB CHECK cheklovlari salbiy yoki ajratilganidan katta sig‘imni to‘sadi. Float yaxlitlash uchun kichik epsilon ishlatiladi; qaytarishda yuqori chegara saqlanadi.
+Dogruz qidiruvi sig‘im, to‘lov, kuzov, yuklash, harorat, 24 soatlik jo‘nash oralig‘i va GPS ortida qolgan nuqtani tekshiradi. SQL segment sig‘imini tekshirgandan keyin frontenddagi eng band segment bo‘sh joyi ikkinchi marta cheklov sifatida ishlatilmaydi. Eng yangi 200 nomzod ichidan 20 natija qaytadi. Qo‘shimcha masofa haqiqiy detour yoki ETA emas; nuqtalarning chiziqqacha masofasi asosidagi taxmin.
 
-Bir cargo uchun accepted/loaded kelishuv bittadan oshmaydi. Ikki haydovchi bir vaqtda tasdiqlasa ham satr qulfi va UNIQUE indeks himoya qiladi. Taklifni yuborgan foydalanuvchi o‘zi qabul qila olmaydi. Bir foydalanuvchining o‘z yukini o‘z mashinasiga shu kelishuv orqali berishi ruxsat etilmaydi.
+Router `driving` rejimida. Yuk avtomobili gabariti, pullik yo‘l, chegaradan o‘tish, bojxona va yo‘l ruxsatlarini hisoblaydi degan kafolat yo‘q. Qaytish yuklari faqat nomzod; alohida transport reysi kerak.
 
-Turli UUID bilan bir xil statusni qayta bosish konflikt beradi; ayni UUID qayta kelganda avvalgi natija qaytariladi. UUID boshqa booking yoki action bilan qayta ishlatilsa konflikt bo‘ladi. Pending takliflar avtomatik qabul qilinmaydi va o‘zlari sig‘im band qilmaydi. Yuk boshqa transportga band bo‘lgach eski pending taklifni qabul qilish rad etiladi.
+## Tranzaksiya, sig‘im va vakolat
 
-Bir reysdagi yuklarning ketma-ket tushish joyiga qarab segmentli sig‘im optimizatsiyasi yo‘q: band qilingan har bir yuk yetkazishgacha umumiy sig‘imni band qiladi. Bu konservativ hisob. Qaytish yukiga yangi reys yaratiladi.
+`offer_booking` ikkala e’lonni ID tartibida qulflaydi. `change_booking` avval foydalanuvchi/event advisory lock, keyin ID tartibida e’lonlar, undan keyin booking satrini qulflaydi. `close_listing` bilan qarama-qarshi satr qulfini olish tartibi bartaraf etilgan.
 
-## Dogruz va PostGIS
+Taklif yuborish sig‘imni band qilmaydi. Qarshi tomon qabul qilganda e’lonning faolligi, muddat, telefon/onboarding, blok holati, marshrut, vaqt, jihoz va sig‘im qayta tekshiriladi. Bitta yukni ikki transportga band qilish UNIQUE indeks bilan ham cheklangan. Dogruzga rozilik bo‘lmasa boshqa faol yuk bilan bir reysda birlashtirilmaydi.
 
-Saqlash formati `[longitude, latitude]`. `pickup`, `dropoff`, `route` JSONB’dan generated PostGIS ustunlari olinadi. `::geography` so‘rovlari uchun mos expression GiST indekslari mavjud.
+`route_capacity_available` amaldagi barcha accepted/loaded yuk partiyalari va yangi yukning segment chegaralarida uch o‘lchovni hisoblaydi. Tushirish chegarasi keyingi segmentni band qilmaydi. `refresh_truck_capacity` har holat o‘zgarganda sig‘imni barcha amaldagi buyurtmalardan qayta hisoblaydi; ketma-ket ayrish/qo‘shishdagi xatolar to‘planmaydi. `free_*` eng band segmentdagi qoldiq, butun reys bo‘yicha bir xil bo‘sh joy degani emas.
 
-Server faol truck uchun 15 km koridor ichidagi yuklarning olish va tushirish nuqtalarini PostGIS bilan saralaydi. Keyin umumiy TypeScript algoritmi:
+Avvaldan qabul qilingan, yangi koridorga mos kelmaydigan buyurtmalar butun reysda konservativ band hisoblanadi. Migratsiya ularning sig‘imini tasodifan bo‘shatmaydi.
 
-- ikkala taraf dogruzga rozi ekanini;
-- vazn, hajm va uzunlikka sig‘ishini;
-- kuzov, yuklash usuli, to‘lov va sovutkich haroratini;
-- jo‘nash sanalari 24 soatdan uzoq emasligini;
-- olish nuqtasi haydovchining ortida 2%dan ko‘p qolmaganini;
-- tushirish nuqtasi marshrutda olishdan keyin kelishini tekshiradi.
+Holatlar: pending → accepted → loaded → delivered. Pending yoki accepted bekor qilinadi; loaded oddiy bekor qilinmaydi. Haydovchi ortishni, yuk egasi yetkazishni tasdiqlaydi. Bekor qilingan yukning muddati tugagan bo‘lsa closed holatiga o‘tadi. Qayta yuborilgan event aynan oldingi natijani qaytaradi; boshqa amal uchun o‘sha event ishlatilmaydi.
 
-Qo‘shimcha masofa olish/tushirish nuqtalarining chiziqqacha masofasi ikki barobari bilan taxmin qilinadi. Saralash narx / taxminiy qo‘shimcha km bo‘yicha. Bu real yo‘l detour’i emas, ETA emas va fura uchun yo‘l ruxsati tekshiruvi emas. Yo‘lning ikki tomonini yoki murakkab qayrilmalarni aniq hisoblash uchun routing xizmatiga qo‘shimcha so‘rovlar kerak.
+Oddiy foydalanuvchi faqat o‘z e’lonini yopadi. Faol accepted/loaded booking mavjud bo‘lsa admin ham oddiy yopish bilan cheklovni chetlab o‘tolmaydi. Admin yopishi/bekor qilishi va audit yozuvi bitta SQL tranzaksiyada. Yopilganda pending takliflar bekor qilinadi va GPS tanlovi o‘chiriladi.
 
-Har moslik so‘rovida eng yangi 200 ta geografik nomzod ichidan 20 ta natija ko‘rsatiladi. Katta bazada bu barcha eng yaxshi nomzodlarni topishga kafolat bermaydi. Keyinchalik SQL scoring, fazoviy viewport so‘rovlari va cursor pagination qo‘shilishi kerak.
+## Kirish va GPS
 
-Qaytish yuklari truck manzilidan 30 km, boshlang‘ich nuqtasidan 50 km ichidagi taxminiy teskari yo‘nalish nomzodlaridir. Ularga hozirgi sig‘im emas, reysning ajratilgan to‘liq sig‘imi solishtiriladi. Bu hali rezervatsiya yoki kelajak sig‘imining kafolati emas; alohida qaytish reysi va vaqt/harorat/yuklash mosligini tekshirish kerak.
+Telefon Telegram’ning o‘z kontaktini yuborish tugmasi bilan tasdiqlanadi. `initData` HMAC va vaqt orqali serverda tekshiriladi. Parol scrypt bilan xeshlanadi; telefon orqali kirish va Telegram kodi bilan parolni tiklash bor. Tiklashda eski sessiyalar yopiladi. Kodlar muddat va urinish soni bilan cheklangan.
 
-## Auth va vakolat
+Admin hisoblari/sessiyalari oddiy foydalanuvchidan alohida; oddiy `users.admin` belgisi admin endpointlariga kirish bermaydi. Barcha yozish so‘rovlarida origin va JSON tekshiriladi; Telegram webhook alohida secret bilan himoyalangan. Kontaktlar ochiq feed’da yo‘q, alohida cheklangan endpointdan olinadi. Rate limit bazada saqlanadi.
 
-- Parol `scrypt` bilan tasodifiy salt asosida xeshlanadi; ochiq parol saqlanmaydi.
-- Web ro‘yxatdan o‘tishda ism, `+998` telefon va kamida 8 belgili parol olinadi. Bot deep-link orqali aynan shu telefonning Telegram kontaktini tekshiradi va 10 daqiqalik bir martalik kod beradi.
-- Tasdiqlash kodi xeshlangan holda saqlanadi, beshta urinish bilan cheklanadi va muvaffaqiyatli ishlatilganda foydalanuvchi yaratish bilan bitta SQL statement ichida sarflanadi.
-- Telegram `initData` backendda HMAC-SHA256 va `auth_date` bilan tekshiriladi. `initDataUnsafe` ishonch manbasi sifatida ishlatilmaydi.
-- Mini App Telegram ichidan ochilganda Telegram profili avtomatik upsert qilinadi. Brauzerda eskirgan sessiya tokeni bo'lsa, u o'chiriladi va shu ochilishning o'zida imzolangan Telegram `initData` orqali yangi sessiya yaratiladi; foydalanuvchidan qayta login so'ralmaydi. Telefon tasdiqlanmaguncha e'lon yaratish ochilmaydi.
-- Qayta ishlatilgan Telegram kirish ma’lumotining amal oynasi 1 soat. WebApp uzoq ochiq qolib sessiya yo‘qolsa qayta ochish kerak.
-- Telegram tokeni va Neon ulanishi frontendga kiritilmaydi.
-- POST/PATCH/DELETE uchun `Origin` aynan `APP_URL` bo‘lishi va content-type JSON bo‘lishi kerak. Webhook alohida secret header bilan tekshiriladi.
-- Telefon umumiy e’lon ro‘yxatida qaytmaydi; tizimga kirgan foydalanuvchi cheklangan kontakt endpointidan oladi.
-- Admin flag faqat SQL orqali boshlang‘ich sozlanadi; umumiy profil API’si unga yo‘l bermaydi.
-- Ism yoki rol o‘zgarsa tasdiqlangan belgi qaytarib olinadi.
-- Bloklangan foydalanuvchining sessiyasi va umumiy ro‘yxatdagi e’lonlari ishlatilmaydi.
-- So‘rovlar parameterized SQL orqali bajariladi. Kutilmagan ichki xatolar foydalanuvchiga DB tafsilotlarini chiqarmaydi.
-- Auth va kontakt rate limitlari serverless instansiya xotirasida emas, PostgreSQL’da saqlanadi.
+Sessiya tokeni `sessionStorage`da. MFA, hujjat KYC, CAPTCHA, cookie sessiyasi va to‘liq CSP hali yo‘q. Telefon tasdig‘i hujjat orqali shaxsni tasdiqlash hisoblanmaydi.
 
-Forgot-password, MFA, avtomatik konfliktli hisoblarni birlashtirish, botga qarshi CAPTCHA va hujjat KYC tizimi mavjud emas. Telegram kontakt tasdig‘i telefon egasining shaxsiy yoki yuridik identifikatsiyasi emas. Browser JS sessiya tokeniga kira oladi; XSSga qarshi qat’iy CSP va cookie arxitekturasiga o‘tish katta ishlab chiqarish ishga tushirishidan oldin alohida tekshiriladi.
+GPS faqat foydalanuvchi tanlagan faol transport reysiga yoziladi. Brauzer ochiq/oldingi planda ishlaydi; Telegram Live Location alohida qo‘llanadi. Faqat oxirgi nuqta saqlanadi, tarixiy trek va yo‘lga avtomatik bog‘lash yo‘q. Brauzer GPS vaqti 6 soatdan eski yoki 30 soniyadan ortiq kelajak bo‘lsa rad etiladi.
 
-## GPS va webhook
+## Ekran, qidiruv va oflayn rejim
 
-Haydovchi bitta faol transport e’lonini `tracking_trip` sifatida tanlaydi. Brauzer faqat sahifa oldingi planda turganda 60 soniyalik interval bilan GPS so‘raydi. Backend tanlangan reys, egalik va vaqtni tekshiradi. GPS vaqti 6 soatdan eski yoki 30 soniyadan ko‘p kelajakda bo‘lsa rad etiladi. Kechikkan GPS yangi nuqtani bosib ketmaydi.
+E’lonlar bosh sahifa, xarita esa alohida bo‘lim. Qidiruv va saralash serverda, demo rejimida mahalliy. Keyingi sahifa birinchi N yozuvni qayta oladi; 30 soniyalik yangilanish ham yuklangan hajmni saqlaydi. Bitta filtr bo‘yicha ko‘pi bilan 1000 natija; undan ko‘p bo‘lsa filtrni aniqlashtirish xabari beriladi. Bu cursor pagination emas.
 
-Telegram webhook faqat private chat va `live_period` mavjud location’ni qabul qiladi. `edited_message`dan yangilangan koordinata olinadi. User shu Telegram ID bilan kirgan va tracking’ni yoqqan bo‘lishi kerak. Bot boshqa e’lonlarni avtomatik tanlamaydi. Oddiy statik location fon kuzatuvi sifatida ishlatilmaydi.
+Bekat shahar tanlovi, xarita bosilishi, GPS yoki geocoder bilan belgilanadi. Bekat tartibi o‘zgarsa yuk partiyasi bog‘lanishi qayta tekshiriladi. E’lon tafsilotlari barcha bekatlar, mo‘ljallar va yuk partiyalarini ko‘rsatadi. E’lon qoralamasi foydalanuvchi ID bo‘yicha brauzerda saqlanadi.
 
-GPS sakrashini transport tezligi bilan filtrlash, snap-to-road, sensor fusion va marshrut bo‘ylab animatsiya kiritilmagan. GPS rasman “har doim ishlaydi” deb ko‘rsatilmaydi; e’lon tafsilotida timestamp bor. GPS yozuvlarining tarixiy izi saqlanmaydi, faqat oxirgi nuqta saqlanadi.
+Feed keshi filtr bo‘yicha ajratilgan. Holat/GPS oflayn navbati user ID bo‘yicha ajratilgan, event UUID takrorlanishni oldini oladi. Server xatosi yoki kechikish muvaffaqiyat deb ko‘rsatilmaydi. Service Worker faqat ilova qobig‘ini keshlaydi; API va xarita tayllari keshlanmaydi. Brauzer xotirasi kafolatli arxiv emas.
 
-Bot `/start`dan keyin majburiy kontakt, ism va interaktiv rol tanlash onboardingini, web uchun bir martalik tasdiqlash kodini, Mini App tugmasini, profil/e’lonlar/GPS/yordam callbacklarini va live location’ni qo‘llaydi. `telegram_updates` har bir update ID’ni bir marta ishlaydi; qayta ishlash xato tugasa ID o‘chirilib Telegram retry’iga ruxsat beriladi. Hozir match yoki booking notification worker yo‘q.
+## Tekshiruv va chiqarish
 
-## Xarita va routing
+12 ta mahalliy avtomatik test o‘tdi. Yordamchi TypeScript tekshiruvi xatosiz, lekin Neon va Dexie haqiqiy turlari o‘rniga stub deklaratsiyalari bor. DNS cheklovi sababli yangi npm paketlari o‘rnatilmadi; to‘liq build/brauzer va haqiqiy PostgreSQL/PostGIS sinovi bajarilmadi. Production’ga hech narsa chiqarilmadi.
 
-Yandex Maps JavaScript API davlat chegaralari va bazaviy xaritani beradi. Foydalanuvchi bergan namuna loyihadagi batafsil ADM0 `MultiPolygon GeoJSON` O‘zbekistonni yashil kontur va yengil shaffof qatlam bilan ajratadi; soddalashtirilgan qo‘lda yozilgan kontur ishlatilmaydi. Bu ma’muriy-huquqiy da’vo emas, faqat vizual ajratishdir.
+`Verify application` workflow paketlar o‘rnatilishi, test, build, toza PostGIS bazasida barcha migratsiyalar va `tests/booking-regression.sql`ni tekshiradi. `Neon database` main’dagi shu tekshiruv muvaffaqiyatidan keyin migratsiya qiladi. Vercel alohida ulangan bo‘lsa uning avtomatik deployi bilan migratsiya vaqtini muvofiqlashtirish kerak.
 
-Tanlangan yuk yoki transport uchun `ymaps3.route` avtomobil marshrutini qaytaradi. Buning uchun JavaScript API kalitidan tashqari **API Получения деталей маршрута** kaliti `VITE_YANDEX_ROUTER_API_KEY`da bo‘lishi kerak. Hozir bu chiziq faqat frontend ko‘rinishi uchun: bazadagi dogruz koridori taxminiy saqlangan route’dan foydalanadi. Router yirik yuk mashinasi gabariti, og‘irlik cheklovi, pullik yo‘l yoki bojxona talablarini hisoblaydi deb da’vo qilinmaydi.
-
-## Oflayn navbat
-
-Navbat user ID bilan ajratilgan. Boshqa foydalanuvchi kirsa avvalgisining amallari yuborilmaydi. Sessiya serverda rad etilsa navbat yuborish to‘xtaydi. Vaqtinchalik tarmoq/server xatosi exponential backoff bilan qaytariladi; 4xx biznes xatosi ko‘rinadigan konfliktga aylanadi. GPS navbatida reysning faqat oxirgi nuqtasi qoladi.
-
-Holat serverda tasdiqlanmasdan optimistik “bajarildi” ko‘rsatilmaydi. Navbatni o‘chirish serverda avval bajarilgan amalni bekor qilmaydi. Tarmoq javobi yo‘qolganda server natijasini qayta o‘qish kerak.
-
-Service Worker faqat o‘z origin’idagi ilova qobig‘i va hashli `/assets/` fayllarini keshlaydi. API javoblari Service Worker’da keshlanmaydi. Ommaviy xarita tayllari oldindan yuklanmaydi. Offline snapshot faqat oxirgi feed, to‘liq kabinet arxivi emas. Brauzer yoki OS storage’ni tozalashi mumkin.
-
-## Katta yuklamaga chiqishdan oldin
-
-Hozir joriy feed 100 tadan offset pagination bilan olinadi. Yangi yozuvlar kelganda pagination oynasi siljishi mumkin; frontend ID bo‘yicha duplikatlarni olib tashlaydi, lekin bu cursor pagination o‘rnini to‘liq bosmaydi. Shaxsiy kabinet oxirgi 200 e’lon/buyurtmani, administrator oxirgi 100 foydalanuvchini ko‘rsatadi.
-
-Tavsiya etiladigan keyingi ishlar: cursor pagination, viewport BBOX qidiruvi, backendda yo‘l geometriyasi va haqiqiy detour, truck-specific routing, managed notification queue, object storage va foto-fiksatsiya, audit log, telefon orqali xavfsiz parol tiklash, kompaniya rollari, kundalik backup/restore amaliyoti, yuklama va real qurilma testlari. Pullik funksiyalar faqat provayder shartnomasi, webhook imzo tekshiruvi, idempotent payment ledger va reconciliation bilan qo‘shiladi.
-
-Muddati tugagan e’lonlar so‘rov vaqtida filtrlanadi, shuning uchun Vercel cron shart emas. `sessions`, `rate_limits`, tarixiy `events` va yopilgan e’lonlar uchun retention/cleanup siyosatini alohida belgilang. Idempotency tarixini oflayn qayta yuborish oynasidan oldin o‘chirmang. Hozir avtomatik ma’lumot o‘chirish ishga tushirilmagan.
-
-## Tekshiruv holati
-
-Foydalanuvchi so‘roviga ko‘ra kutubxonalar o‘rnatilmagan holda kod yozish davom ettirilgan; build, avtomatik test va brauzer sinovi bajarilmagan. Baza sxemasi haqiqiy Neon’da bajarilmagan. Vercel, Telegram va Neon haqiqiy hisoblariga hech narsa deploy qilinmagan. Sinov natijalari haqidagi dastlabki biriktirilgan hujjatlardagi da’volar ushbu yangi kodga tegishli emas.
+Katta ishga tushirishdan oldin: haqiqiy Telegram/Yandex sinovi, mobil brauzer, parallel booking yuklamasi, backup/restore, retention siyosati, production monitoring. Bular ushbu sessiyada bajarilgan deb hisoblanmaydi.
