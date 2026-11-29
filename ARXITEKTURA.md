@@ -1,4 +1,4 @@
-# Yo‘lYuk: arxitektura va ishlash prinsiplari
+# E-Logistika: arxitektura va ishlash prinsiplari
 
 ## Tanlangan tuzilma
 
@@ -82,7 +82,7 @@ Qaytish yuklari truck manzilidan 30 km, boshlang‘ich nuqtasidan 50 km ichidagi
 - Web ro‘yxatdan o‘tishda ism, `+998` telefon va kamida 8 belgili parol olinadi. Bot deep-link orqali aynan shu telefonning Telegram kontaktini tekshiradi va 10 daqiqalik bir martalik kod beradi.
 - Tasdiqlash kodi xeshlangan holda saqlanadi, beshta urinish bilan cheklanadi va muvaffaqiyatli ishlatilganda foydalanuvchi yaratish bilan bitta SQL statement ichida sarflanadi.
 - Telegram `initData` backendda HMAC-SHA256 va `auth_date` bilan tekshiriladi. `initDataUnsafe` ishonch manbasi sifatida ishlatilmaydi.
-- Mini App Telegram ichidan ochilganda Telegram profili avtomatik upsert qilinadi; telefon tasdiqlanmaguncha e’lon yaratish ochilmaydi.
+- Mini App Telegram ichidan ochilganda Telegram profili avtomatik upsert qilinadi. Brauzerda eskirgan sessiya tokeni bo'lsa, u o'chiriladi va shu ochilishning o'zida imzolangan Telegram `initData` orqali yangi sessiya yaratiladi; foydalanuvchidan qayta login so'ralmaydi. Telefon tasdiqlanmaguncha e'lon yaratish ochilmaydi.
 - Qayta ishlatilgan Telegram kirish ma’lumotining amal oynasi 1 soat. WebApp uzoq ochiq qolib sessiya yo‘qolsa qayta ochish kerak.
 - Telegram tokeni va Neon ulanishi frontendga kiritilmaydi.
 - POST/PATCH/DELETE uchun `Origin` aynan `APP_URL` bo‘lishi va content-type JSON bo‘lishi kerak. Webhook alohida secret header bilan tekshiriladi.

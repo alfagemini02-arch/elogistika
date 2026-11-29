@@ -1,5 +1,5 @@
 // App shell only. Public OSM tiles must not be bulk downloaded or prefetched.
-const CACHE='yolyuk-shell-v2';
+const CACHE='yolyuk-shell-v3';
 self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(['/','/icon.svg','/manifest.webmanifest'])));self.skipWaiting();});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('yolyuk-shell-')&&k!==CACHE).map(k=>caches.delete(k)))));self.clients.claim();});
 self.addEventListener('fetch',e=>{

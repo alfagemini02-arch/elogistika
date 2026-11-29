@@ -1,4 +1,4 @@
-# Yo‘lYuk — O‘zbekiston logistika tarmog‘i
+# E-Logistika — O‘zbekiston logistika tarmog‘i
 
 Yuk egalari, haydovchilar va dispetcherlar uchun xarita asosidagi veb-ilova va Telegram Mini App. Kodlar GitHub → Vercel orqali joylashga, ma’lumotlar bazasi esa Neon PostgreSQL uchun yozilgan.
 
@@ -53,7 +53,7 @@ Ichma-ich papkalar yo‘q. Bitta frontend, bitta serverless API, bitta Neon baza
 Repository ichida `.github/workflows/neon-database.yml` mavjud. U har bir `main` pushida GitHub serverida ishlaydi: `elogistika` nomli Neon projectni topadi yoki yaratadi va bajarilmagan SQL migratsiyalarni qo‘llaydi.
 
 1. [Neon Console](https://console.neon.tech/)da hisob oching.
-2. Neon’da **Settings → API Keys → Create new API key** orqali `YoLYuk GitHub` nomli API key yarating va darhol nusxalang.
+2. Neon’da **Settings → API Keys → Create new API key** orqali `E-Logistika GitHub` nomli API key yarating va darhol nusxalang.
 3. GitHub’dagi `alfagemini02-arch/elogistika` repository’ni oching.
 4. **Settings → Secrets and variables → Actions → New repository secret**ni bosing.
 5. Name: `NEON_API_KEY`; Secret: Neon’dan olingan key. **Add secret**ni bosing.
@@ -85,7 +85,7 @@ Bu faqat format namunasi. Neon bergan haqiqiy qiymatni keyin Vercel’dagi `DATA
 
 ## 3. Kodlarni GitHub’ga yuklang
 
-1. [GitHub](https://github.com/)da yangi repository yarating. Masalan: `yolyuk`.
+1. [GitHub](https://github.com/)da yangi repository yarating. Masalan: `elogistika`.
 2. Repository ichida **Add file → Upload files**ni oching.
 3. `E-Logistika` papkasining **ichidagi** kod fayllari va `api`, `src`, `public`, `scripts`, `migrations` papkalarini yuklang. `E-Logistika`ni qo‘shimcha tashqi papka sifatida yuklamang.
 4. Repository bosh sahifasida `package.json`, `vercel.json`, `index.html` ko‘rinishi kerak.
@@ -97,7 +97,7 @@ GitHub’ga `.env`, haqiqiy tokenlar, `node_modules`, `dist`, `.npm-cache` yoki 
 ## 4. Vercel’ga ulang
 
 1. [Vercel](https://vercel.com/)ga GitHub hisobingiz bilan kiring.
-2. **Add New → Project → Import Git Repository** orqali `yolyuk`ni tanlang.
+2. **Add New → Project → Import Git Repository** orqali `elogistika`ni tanlang.
 3. Quyidagi sozlamalarni tanlang:
 
 | Sozlama | Qiymat |
@@ -127,7 +127,7 @@ Project → **Settings → Environment Variables**ga kiring:
 
 | Nomi | Qiymati |
 | --- | --- |
-| `APP_URL` | Aynan siz ochadigan production domen, masalan `https://yolyuk.vercel.app` |
+| `APP_URL` | Aynan siz ochadigan production domen, masalan `https://e-logistika.vercel.app` |
 
 Oxirida `/` qo‘ymaslik qulay. Vercel bergan **haqiqiy** domenni yozing; yuqoridagi namuna domenni ko‘chirmang.
 
@@ -144,7 +144,7 @@ Keyin **Deployments → oxirgi deploy → Redeploy**ni bosing. Environment Varia
 | `TELEGRAM_BOT_TOKEN` | Telegram uchun | BotFather bergan token, faqat backendda |
 | `TELEGRAM_WEBHOOK_SECRET` | Telegram uchun | O‘zingiz yaratgan 32–256 belgili tasodifiy maxfiy matn; faqat harf, raqam, `_`, `-` |
 | `TELEGRAM_BOT_USERNAME` | Telegram uchun shart | Backend deep-link yaratishi uchun botning `@`siz username’i |
-| `VITE_TELEGRAM_BOT_USERNAME` | Telegram uchun | Botning `@`siz username’i, masalan `yolyuk_bot` |
+| `VITE_TELEGRAM_BOT_USERNAME` | Telegram uchun | Botning `@`siz username’i, masalan `elogistika_bot` |
 | `VITE_YANDEX_MAPS_API_KEY` | Xarita uchun shart | Yandex Maps JavaScript API 3.0 kaliti; HTTP Referer bilan production domenga cheklang |
 | `VITE_YANDEX_ROUTER_API_KEY` | Yo‘l bo‘ylab marshrut uchun | Yandex “API Получения деталей маршрута” kaliti |
 
@@ -251,7 +251,7 @@ GPS ruxsati bo‘lmasa, joylashuv yangilanmaydi. Ilova yopilganda brauzer GPS’
 
 ## 8. Yandex xaritasi va ilova yo‘nalishi
 
-Xarita Yandex Maps JavaScript API 3.0 orqali ko‘rsatiladi. E’lon markerlari, tanlangan yo‘nalish chizig‘i, xaritani mos joyga yaqinlashtirish, tungi rejim va GPS tugmasini Yo‘lYuk frontendining o‘zi boshqaradi.
+Xarita Yandex Maps JavaScript API 3.0 orqali ko‘rsatiladi. E’lon markerlari, tanlangan yo‘nalish chizig‘i, xaritani mos joyga yaqinlashtirish, tungi rejim va GPS tugmasini E-Logistika frontendining o‘zi boshqaradi.
 
 Faqat **JavaScript API** mahsuloti kerak. Route Details, Geocoder, Tiles yoki boshqa Yandex mahsulotlari bu versiyada ishlatilmaydi. Boshlanish va tugash orasidagi masofa ilovada koordinatalardan hisoblanadi; chiziq taxminiy bo‘lib, avtomobil yo‘li yoki ETA deb ko‘rsatilmaydi.
 

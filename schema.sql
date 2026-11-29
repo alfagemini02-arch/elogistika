@@ -1,4 +1,4 @@
--- Yo‘lYuk initial schema. Safe to run again; future schema changes need migrations.
+-- E-Logistika initial schema. Safe to run again; future schema changes need migrations.
 BEGIN;
 CREATE TABLE IF NOT EXISTS users (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), email text UNIQUE, password_hash text,
