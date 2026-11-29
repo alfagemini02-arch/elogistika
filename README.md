@@ -69,7 +69,7 @@ Neon API key’ni `.env`, GitHub kodi yoki chatga yozmang. Uni faqat GitHub Acti
 2. PostgreSQL bazasini tanlang. Vercel funksiyangizga yaqin hudud tanlash kechikishni kamaytiradi.
 3. Neon ichidagi **SQL Editor**ni oching.
 4. Shu papkadagi **schema.sql** faylini oddiy matn muharririda oching. Ichidagi kodni **to‘liq** SQL Editor’ga nusxalang va ishga tushiring.
-5. Keyin **migrations/002_telegram_phone_auth.sql** va **migrations/003_telegram_role_state.sql** fayllarini raqam tartibida to‘liq bajaring. Bu qadamlar telefon tasdig‘i, bot holati va takroriy webhook himoyasi uchun majburiy.
+5. Keyin `migrations` papkasidagi **002**, **003** va **004_access_and_admin.sql** fayllarini raqam tartibida to'liq bajaring. Ular telefon tasdig'i, bot holati, parolni tiklash, alohida admin hisoblari, admin sessiyalari va audit jurnalini yaratadi.
 6. Fayllar jadvallar, band qilish funksiyalari, PostGIS kengaytmasi va geografik indekslarni yaratadi. Namuna e’lonlar bazaga qo‘shilmaydi.
 7. Neon’dagi **Connect** oynasidan PostgreSQL connection string’ni oling. Pooling yoqilgan ulanishni tanlashingiz mumkin. Berilgan `sslmode=require` va boshqa parametrlarni olib tashlamang.
 
@@ -144,38 +144,23 @@ Keyin **Deployments → oxirgi deploy → Redeploy**ni bosing. Environment Varia
 | `TELEGRAM_BOT_TOKEN` | Telegram uchun | BotFather bergan token, faqat backendda |
 | `TELEGRAM_WEBHOOK_SECRET` | Telegram uchun | O‘zingiz yaratgan 32–256 belgili tasodifiy maxfiy matn; faqat harf, raqam, `_`, `-` |
 | `TELEGRAM_BOT_USERNAME` | Telegram uchun shart | Backend deep-link yaratishi uchun botning `@`siz username’i |
+| `ADMIN_USERNAME` | Birinchi admin uchun shart | `/admin` sahifasiga kiradigan login, masalan `admin` |
+| `ADMIN_PASSWORD` | Birinchi admin uchun shart | Kamida 12 belgi, kamida bitta harf va raqam qatnashgan boshlang‘ich parol; faqat backendda |
+| `ADMIN_NAME` | Tavsiya etiladi | Birinchi bosh administratorning ko'rinadigan ismi |
 | `VITE_TELEGRAM_BOT_USERNAME` | Telegram uchun | Botning `@`siz username’i, masalan `elogistika_bot` |
 | `VITE_YANDEX_MAPS_API_KEY` | Xarita uchun shart | Yandex Maps JavaScript API 3.0 kaliti; HTTP Referer bilan production domenga cheklang |
 | `VITE_YANDEX_ROUTER_API_KEY` | Yo‘l bo‘ylab marshrut uchun | Yandex “API Получения деталей маршрута” kaliti |
 
 **`VITE_` bilan boshlangan qiymatlar brauzerga ochiq yuboriladi.** `DATABASE_URL`, bot tokeni yoki webhook secret nomiga hech qachon `VITE_` qo‘shmang. Yandex JavaScript API kaliti brauzerda ishlashi uchun ochiq bo‘ladi, shu sabab uni Yandex kabinetida HTTP Referer bo‘yicha faqat production domeningizga cheklang.
 
-## 5. Birinchi hisob va administrator
+## 5. Birinchi administrator
 
-1. Saytni production domenida oching.
-2. **Profil → Ro‘yxatdan o‘tish** orqali ism, `+998` telefon va kamida 8 belgili parol kiriting.
-3. Ochilgan Telegram botda o‘z kontaktingizni yuboring. Bot bergan 6 xonali kodni saytga kiriting, keyin profil sahifasida rolingizni tanlab saqlang.
-4. Neon SQL Editor’da quyidagini bajaring. Telefonni o‘zingizniki bilan almashtiring:
+1. Vercel Environment Variables’ga `ADMIN_USERNAME`, kamida 12 belgili `ADMIN_PASSWORD` va `ADMIN_NAME`ni kiriting, so‘ng production deployni qayta ishga tushiring.
+2. Production domen oxiriga `/admin` qo‘shib oching: masalan `https://e-logistika.vercel.app/admin`.
+3. Vercel’da kiritgan login va parol bilan birinchi marta kiring. Server alohida bosh administrator hisobini yaratadi; oddiy foydalanuvchi sessiyasi admin panelda ishlamaydi.
+4. **Tizim sozlamalari** bo‘limidan boshqa administratorlarni alohida login va vaqtinchalik parol bilan yarating. Har bir admin o‘z parolini almashtirishi mumkin.
 
-```sql
-UPDATE users
-SET admin = true
-WHERE phone = '+998901234567';
-```
-
-5. Saytni qayta oching yoki hisobdan chiqib qayta kiring. Kompyuterda chap menyuda **Boshqaruv**, telefonda **Profil** menyusi ichida **Administrator** chiqadi.
-
-Faqat Telegram hisobi orqali kirgan bo‘lsangiz, profilingizda ko‘rsatilgan Telegram ID bilan:
-
-```sql
-UPDATE users
-SET admin = true
-WHERE telegram_id = 123456789;
-```
-
-Haqiqiy Telegram ID’ni qo‘ying. Hech qaysi hisob o‘zini API orqali administrator qila olmaydi.
-
-Administrator panelidan foydalanuvchini tasdiqlash, bloklash, shikoyatni ko‘rib chiqish va faol kelishuvsiz e’lonni yopish mumkin. **Tasdiqlashdan oldin hujjatlarni haqiqatan tekshirish sizning vazifangiz.** Hujjatlarni avtomatik tekshirish yozilmagan.
+Admin panelda umumiy statistika, foydalanuvchilarni tasdiqlash yoki bloklash, sessiyalarni tugatish, kirishni tiklash, e’lonlarni yopish, kelishuvlarni bekor qilish, shikoyatlar, audit jurnali va Telegram bot sozlamasi mavjud. **Foydalanuvchini tasdiqlashdan oldin hujjatlarni haqiqatan tekshirish administrator vazifasi; hujjatlarni avtomatik tekshirish yozilmagan.**
 
 ## 6. Telegram bot va Mini App — terminalsiz
 
@@ -183,14 +168,16 @@ Administrator panelidan foydalanuvchini tasdiqlash, bloklash, shikoyatni ko‘ri
 2. `/newbot` orqali bot yarating va tokenni oling.
 3. Vercel Environment Variables’ga `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_BOT_USERNAME` va `VITE_TELEGRAM_BOT_USERNAME`ni kiriting. Ikkala username bir xil va `@`siz bo‘lsin. `APP_URL` production HTTPS domen bo‘lsin.
 4. Vercel’da **Redeploy** qiling.
-5. Saytda o‘z administrator hisobingizga kiring.
-6. Saytning birinchi `/api?action=config` so‘rovi webhook, Mini App menyusi, `/start`, `/app`, `/profile`, `/listings`, `/help` buyruqlari va bot tavsifini avtomatik sozlaydi. **Boshqaruv → Telegram botni ulash** tugmasi sozlamani majburan qayta tekshirish uchun qoladi. Token brauzerga chiqarilmaydi.
+5. Saytning `/admin` manzilida administrator hisobingizga kiring.
+6. Saytning birinchi `/api?action=config` so‘rovi webhook, Mini App menyusi, `/start`, `/app`, `/profile`, `/listings`, `/help` buyruqlari va bot tavsifini avtomatik sozlaydi. Admin paneldagi **Tizim sozlamalari → Botni tekshirish va ulash** tugmasi sozlamani majburan qayta tekshiradi. Token brauzerga chiqarilmaydi.
 7. BotFather’da `/mybots` orqali botning **Main Mini App** manzilini ham shu production domeniga sozlashingiz mumkin.
 8. Bot chatini ochib `/start` yuboring. Bot so‘ragan tugma orqali telefoningizni ulashing, ism-familiyangizni yozing va interaktiv tugmadan rolingizni tanlang. Keyin bosh menyu ochiladi.
 
 Vercel Deployment Protection botning webhook so‘rovlarini to‘smasligi kerak. Telegram ulanadigan production sayt tashqi so‘rovlar uchun ochiq bo‘lsin. Preview domenini webhook uchun ishlatmang.
 
 Mini App bot ichidan ochilsa Telegram `initData` serverda tekshiriladi va Telegram profili avtomatik aniqlanadi. Telefon faqat Telegram’ning **kontaktni ulash** tugmasi orqali tasdiqlanadi; oddiy matn ko‘rinishida yuborilgan raqam qabul qilinmaydi. Bir telefon yoki Telegram allaqachon boshqa profilga ulangan bo‘lsa, xavfsizlik uchun avtomatik birlashtirilmaydi.
+
+Telegram orqali birinchi marta ro‘yxatdan o‘tgan foydalanuvchi profilini yakunlagach, oddiy brauzerdan ham kirishi uchun bir martalik majburiy parol oynasi ochiladi. Parol esdan chiqsa, kirish oynasidagi **Parolni unutdingizmi?** tugmasi 10 daqiqalik kodni faqat shu hisobga ulangan Telegram botga yuboradi; muvaffaqiyatli tiklanganda eski sessiyalar yopiladi.
 
 ### Yandex xarita va yo‘l bo‘ylab marshrut
 
