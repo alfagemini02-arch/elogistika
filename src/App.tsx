@@ -30,7 +30,7 @@ export default function App(){
  useEffect(()=>{
   let alive=true;let activeTelegram=telegram();activeTelegram?.ready();activeTelegram?.expand();activeTelegram?.disableVerticalSwipes?.();
   const waitForTelegram=async()=>{for(let attempt=0;attempt<20;attempt++){const current=telegram();if(current?.initData)return current;await new Promise(resolve=>setTimeout(resolve,100));}return telegram();};
-  const applyUser=(next:User,fromTelegram=false)=>{if(!alive)return;setUser(next);setKind(next.role==='shipper'?'truck':'cargo');if(fromTelegram||!next.onboarding_complete)setView('profile');if(!next.onboarding_complete)notify('Telegram profilingiz aniqlandi. Telefon, ism va rolingizni tasdiqlab ro'yxatdan o'tishni yakunlang.');};
+  const applyUser=(next:User,fromTelegram=false)=>{if(!alive)return;setUser(next);setKind(next.role==='shipper'?'truck':'cargo');if(fromTelegram||!next.onboarding_complete)setView('profile');if(!next.onboarding_complete)notify('Telegram profilingiz aniqlandi. Telefon, ism va rolingizni tasdiqlab ro’yxatdan o’tishni yakunlang.');};
   const init=async()=>{try{
    const cfg=await api<{demo:boolean;telegram:boolean;botReady?:boolean;botError?:string}>('config');
    if(alive){setDemo(cfg.demo);if(cfg.telegram&&!cfg.botReady)notify(cfg.botError||'Telegram token topildi, lekin webhook avtomatik ulanmagan. Vercel bot sozlamalarini tekshiring.');}
@@ -57,7 +57,7 @@ export default function App(){
  const select=useCallback((item:Listing)=>{setSelected(item);setSnap(1);telegram()?.HapticFeedback?.selectionChanged();},[]);
  const toggleSave=(id:string)=>setSaved(s=>s.includes(id)?s.filter(v=>v!==id):[...s,id]);
  const requireUser=(fn:()=>void)=>{if(!user){if(authChecking){notify('Telegram orqali avtomatik kirish tekshirilmoqda.');return;}setModal('auth');return;}if(!user.onboarding_complete){setView('profile');notify('Avval telefon va profilingizni tasdiqlang.');return;}fn();};
- const navigate=(v:string)=>{setMore(false);if(['trips','profile','admin'].includes(v)&&!user){if(authChecking){notify('Telegram orqali avtomatik kirish tekshirilmoqda.');return;}setModal('auth');return;}if(user&&!user.onboarding_complete&&v!=='profile'){setView('profile');notify('Avval ro'yxatdan o'tishni yakunlang.');return;}setView(v);setSelected(null);};
+ const navigate=(v:string)=>{setMore(false);if(['trips','profile','admin'].includes(v)&&!user){if(authChecking){notify('Telegram orqali avtomatik kirish tekshirilmoqda.');return;}setModal('auth');return;}if(user&&!user.onboarding_complete&&v!=='profile'){setView('profile');notify('Avval ro’yxatdan o’tishni yakunlang.');return;}setView(v);setSelected(null);};
  const reloadAll=()=>{void refresh();void loadMine();};
  const onAuth=(u:User)=>{setUser(u);closeModal();setKind(u.role==='shipper'?'truck':'cargo');if(!u.onboarding_complete){setView('profile');notify('Telefon, ism va rolingizni tasdiqlab ro‘yxatdan o‘tishni yakunlang.');}else notify('Hisobingizga kirdingiz.');};
  const logout=async()=>{try{await api('logout','POST',{});}catch{}await clearAuth();setUser(null);setMine([]);setView('map');setSelected(null);notify('Hisobdan chiqdingiz.');};
@@ -77,7 +77,7 @@ export default function App(){
  const onCreateAuth=(u:User)=>{setUser(u);closeModal();if(!u.onboarding_complete){setView('profile');notify('Avval telefon va rolingizni tasdiqlang.');}else setModal('create');};
  const showMap=view==='map'||view==='saved';
  return <div className="app-shell"><aside className="rail"><button className="brand-mark" aria-label="E-Logistika bosh sahifa" onClick={()=>navigate('map')}><img src="/icon.svg" alt="E-Logistika"/></button><nav><Nav icon={<MapIcon/>} label="Xarita" active={view==='map'} onClick={()=>navigate('map')}/><Nav icon={<Truck/>} label="Reyslarim" active={view==='trips'} onClick={()=>navigate('trips')}/><Nav icon={<Bookmark/>} label="Saqlangan" active={view==='saved'} onClick={()=>navigate('saved')}/><Nav icon={<UserRound/>} label="Profil" active={view==='profile'} onClick={()=>navigate('profile')}/>{user?.admin&&<Nav icon={<ShieldCheck/>} label="Boshqaruv" active={view==='admin'} onClick={()=>navigate('admin')}/>}</nav><div className="rail-bottom"><button className="icon-button" aria-label={dark?'Kunduzgi rejim':'Tungi rejim'} onClick={()=>setDark(!dark)}>{dark?<Sun size={21}/>:<Moon size={21}/>}</button><button className="icon-button" aria-label="Loyiha haqida" onClick={()=>setModal('about')}><Info size={21}/></button></div></aside>
- <header className="header"><div className="wordmark"><img src="/icon.svg" alt=""/>E-<span>Logistika</span></div><span className="header-divider"/><p>Yuk va transportni birlashtiruvchi raqamli platforma</p><div className="header-actions"><span className={`connection ${offline?'offline':''}`}><i/>{offline?'Oflayn':demo?'Namuna rejimi':'Har 30 soniyada yangilanadi'}</span><button className="primary" onClick={()=>setModal('create')}><Plus size={18}/> <span>E'lon berish</span></button><button className="avatar" aria-label="Profilni ochish" onClick={()=>navigate('profile')}>{user?user.name.charAt(0):<UserRound size={21}/>}</button></div></header>
+ <header className="header"><div className="wordmark"><img src="/icon.svg" alt=""/>E-<span>Logistika</span></div><span className="header-divider"/><p>Yuk va transportni birlashtiruvchi raqamli platforma</p><div className="header-actions"><span className={`connection ${offline?'offline':''}`}><i/>{offline?'Oflayn':demo?'Namuna rejimi':'Har 30 soniyada yangilanadi'}</span><button className="primary" onClick={()=>setModal('create')}><Plus size={18}/> <span>E’lon berish</span></button><button className="avatar" aria-label="Profilni ochish" onClick={()=>navigate('profile')}>{user?user.name.charAt(0):<UserRound size={21}/>}</button></div></header>
  <main className={`main ${showMap?'map-view':'page-view'}`}>
  {showMap?<><Suspense fallback={<div className="map-loading">Xarita tayyorlanmoqda…</div>}><LogisticsMap items={selected&&!visible.some(i=>i.id===selected.id)?[...visible,selected]:visible} selected={selected} onSelect={select} dark={dark}/></Suspense>
  <div className="map-status">{demo?<><Info size={15}/> Demo ma’lumotlar · haqiqiy e’lon emas</>:stale?<><WifiOff size={15}/> Oxirgi saqlangan e’lonlar</>:<><i className="dot green"/> O‘zbekiston bo‘ylab</>}</div>
@@ -97,7 +97,40 @@ export default function App(){
  <nav className="mobile-nav"><Nav icon={<MapIcon/>} label="Xarita" active={view==='map'} onClick={()=>navigate('map')}/><button className="mobile-create" onClick={()=>setModal('create')}><Plus size={23}/><span>E’lon</span></button><Nav icon={<Truck/>} label="Reyslarim" active={view==='trips'} onClick={()=>navigate('trips')}/><Nav icon={<UserRound/>} label="Profil" active={view==='profile'} onClick={()=>setMore(!more)}/></nav>
  {more&&<div className="mobile-menu"><button onClick={()=>navigate('profile')}><UserRound size={18}/> Profil</button><button onClick={()=>navigate('saved')}><Bookmark size={18}/> Saqlangan e’lonlar</button><button onClick={()=>setDark(!dark)}>{dark?<Sun size={18}/>:<Moon size={18}/>} Rang rejimini almashtirish</button>{user?.admin&&<button onClick={()=>navigate('admin')}><ShieldCheck size={18}/> Administrator</button>}<button onClick={()=>{setMore(false);setModal('about');}}><Info size={18}/> Loyiha haqida</button></div>}
  {toast&&<div className="toast" role="status"><Info size={18}/><span>{toast}</span><button aria-label="Xabarni yopish" onClick={()=>setToast('')}><X size={17}/></button></div>}
- {modal&&<Modal title={{auth:'E-Logistika hisobingiz',create:'Yangi e'lon',offer:'Hamkorlik taklifi',report:'Shikoyat yuborish',about:'E-Logistika haqida'}[modal]} onClose={closeModal} wide={modal==='create'}>{modal==='auth'&&<AuthForm onAuth={onAuth} demo={demo}/>} {modal==='create'&&(user||demo?<ListingForm user={user} demo={demo} onCreated={()=>{closeModal();reloadAll();notify('E'loningiz joylandi.');}}/>:<AuthForm demo={demo} onAuth={onCreateAuth}/>)}{modal==='offer'&&selected&&<OfferForm selected={selected} mine={mine} onDone={()=>{closeModal();reloadAll();notify('Taklif yuborildi. Javobni Reyslarim bo'limida kuzating.');}}/>}{modal==='report'&&selected&&<ReportForm item={selected} onDone={()=>{closeModal();notify('Shikoyat administratorga yuborildi.');}}/>}{modal==='about'&&<div className="about"><img src="/icon.svg" width="64" alt="E-Logistika logotipi"/><h3>Yukingizga yo'l toping.</h3><p>E-Logistika — yuk egalari, haydovchilar va dispetcherlar uchun O'zbekiston logistika platformasi.</p><p>Yuk va mashinalarni xaritada toping, to'g'ridan-to'g'ri bog'laning, yo'l-yo'lakay dogruz oling va reyslarni boshqaring.</p><div className="notice">{demo?'Hozir demo rejimi. Barcha e'lonlar namuna; bazaga yozilmaydi.':'E'lonlar foydalanuvchilar tomonidan joylanadi. Narx va xizmat shartlarini hamkor bilan kelishing.'}</div><p className="fine">Platforma to'lov qabul qilmaydi. Bank kartasi yoki parolni e'lonlarda yozmang. GPS faqat "GPS ulash" yoqilgan faol reysda yuboriladi. Xarita ro'yxati 30 soniyada yangilanadi.</p></div>}</Modal>}
+ {modal&&(
+  <Modal
+   title={{
+    auth:'E-Logistika hisobingiz',
+    create:"Yangi e’lon",
+    offer:'Hamkorlik taklifi',
+    report:'Shikoyat yuborish',
+    about:'E-Logistika haqida'
+   }[modal]}
+   onClose={closeModal}
+   wide={modal==='create'}
+  >
+   {modal==='auth'&&<AuthForm onAuth={onAuth} demo={demo}/>} 
+   {modal==='create'&&(user||demo
+    ?<ListingForm user={user} demo={demo} onCreated={()=>{closeModal();reloadAll();notify("E’loningiz joylandi.");}}/>
+    :<AuthForm demo={demo} onAuth={onCreateAuth}/>
+   )}
+   {modal==='offer'&&selected&&<OfferForm selected={selected} mine={mine} onDone={()=>{closeModal();reloadAll();notify("Taklif yuborildi. Javobni Reyslarim bo’limida kuzating.");}}/>}
+   {modal==='report'&&selected&&<ReportForm item={selected} onDone={()=>{closeModal();notify('Shikoyat administratorga yuborildi.');}}/>}
+   {modal==='about'&&(
+    <div className="about">
+     <img src="/icon.svg" width="64" alt="E-Logistika logotipi"/>
+     <h3>Yukingizga yo’l toping.</h3>
+     <p>E-Logistika - yuk egalari, haydovchilar va dispetcherlar uchun O’zbekiston logistika platformasi.</p>
+     <p>Yuk va mashinalarni xaritada toping, to’g’ridan-to’g’ri bog’laning, yo’l-yo’lakay dogruz oling va reyslarni boshqaring.</p>
+     <div className="notice">{demo
+      ?"Hozir demo rejimi. Barcha e’lonlar namuna; bazaga yozilmaydi."
+      :"E’lonlar foydalanuvchilar tomonidan joylanadi. Narx va xizmat shartlarini hamkor bilan kelishing."
+     }</div>
+     <p className="fine">Platforma to’lov qabul qilmaydi. Bank kartasi yoki parolni e’lonlarda yozmang. GPS faqat "GPS ulash" yoqilgan faol reysda yuboriladi. Xarita ro’yxati 30 soniyada yangilanadi.</p>
+    </div>
+   )}
+  </Modal>
+ )}
  </div>;
 }
 function Nav({icon,label,active,onClick}:{icon:ReactNode;label:string;active:boolean;onClick:()=>void}){return <button className={`nav-item ${active?'active':''}`} aria-current={active?'page':undefined} onClick={onClick}>{icon}<span>{label}</span></button>;}
