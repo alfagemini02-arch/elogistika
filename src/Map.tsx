@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { LocateFixed, Minus, Plus, Layers, MapPin } from 'lucide-react';
-import { distance, listingRoutePoints, type Listing, type Point } from './domain';
+import { type Listing, type Point } from './domain';
 
 import { loadYandexMaps, type YandexApi, type YEntity, type YMapInstance } from './yandex';
 export { loadYandexMaps, type YandexApi } from './yandex';
@@ -29,18 +29,6 @@ export function routeBounds(points:Point[]):[Point,Point]{
  const minLng=Math.min(...lng),maxLng=Math.max(...lng),minLat=Math.min(...lat),maxLat=Math.max(...lat);
  const lngPad=Math.max(.08,(maxLng-minLng)*.16),latPad=Math.max(.06,(maxLat-minLat)*.16);
  return [[minLng-lngPad,minLat-latPad],[maxLng+lngPad,maxLat+latPad]];
-}
-
-export async function buildDrivingRoute(ymaps:YandexApi,points:Point[]){
- if(points.length<2||!ymaps.route)throw new Error('Yandex avtomobil marshruti mavjud emas.');
- const results=await ymaps.route({points,type:'driving',bounds:true});
- const feature=results[0]?.toRoute(),coordinates=feature?.geometry?.coordinates;
- if(!Array.isArray(coordinates)||coordinates.length<2||coordinates.some(point=>!Array.isArray(point)||point.length!==2||!point.every(Number.isFinite)))throw new Error('Yandex avtomobil marshrutini qaytarmadi.');
- if(distance(coordinates[0],points[0])>3||distance(coordinates.at(-1)!,points.at(-1)!)>3)throw new Error('Marshrut tanlangan nuqtalardan juda uzoqda qurildi.');
- const calculated=coordinates.slice(1).reduce((sum,point,index)=>sum+distance(coordinates[index],point),0);
- const meters=Number(feature.properties?.length||0),distance_km=Math.round((meters>0?meters/1000:calculated)*10)/10;
- if(!Number.isFinite(distance_km)||distance_km<=0)throw new Error('Marshrut masofasi aniqlanmadi.');
- return {route:coordinates,route_kind:'road' as const,distance_km,bounds:feature.properties?.bounds||routeBounds(coordinates)};
 }
 
 export default function LogisticsMap({items,selected,onSelect,dark}:{items:Listing[];selected:Listing|null;onSelect:(item:Listing)=>void;dark:boolean}){
@@ -88,7 +76,7 @@ export default function LogisticsMap({items,selected,onSelect,dark}:{items:Listi
   let active=true;
   const draw=(points:Point[])=>{if(!active)return;const feature=new ymaps.YMapFeature({id:'selected-route',geometry:{type:'LineString',coordinates:points},style:{stroke:[{color:'rgba(255,255,255,.92)',width:10},{color:'#087f51',width:5}],simplificationRate:0}});route.current=feature;instance.addChild(feature);instance.update({location:{bounds:routeBounds(points),duration:600,easing:'ease-in-out'}});};
   if(selected.route_kind==='road')draw(selected.route);
-  else void buildDrivingRoute(ymaps,listingRoutePoints(selected)).then(result=>{draw(result.route);setMessage('');}).catch(()=>{if(active)setMessage('Bu e’lonning avtomobil marshrutini Yandex orqali hisoblab bo‘lmadi. To‘g‘ri chiziq ko‘rsatilmaydi.');});
+  else setMessage("Bu e’lon uchun tasdiqlangan avtomobil marshruti mavjud emas.");
   return()=>{active=false;};
  },[selected?.id,selected?.route,selected?.route_kind,ready]);
 

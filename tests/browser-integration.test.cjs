@@ -30,14 +30,14 @@ test('opening and reopening the listing map reuses configuration after the main 
  const concurrent=f.loadYandexMaps('test-key');assert.equal(concurrent,first);
  f.ready();assert.equal(await first,f.api);f.mount();
  for(let i=0;i<3;i++)assert.equal(await f.loadYandexMaps('test-key'),f.api);
- assert.equal(f.calls(),1);assert.equal(f.scripts.length,1);
+ assert.equal(f.calls(),0,'Map key must never be reused as a Router key');assert.equal(f.scripts.length,1);
 });
 
 test('a preloaded SDK is also initialized only once for concurrent map consumers',async()=>{
  const f=mapFixture(true),first=f.loadYandexMaps('test-key'),second=f.loadYandexMaps('test-key');
  assert.equal(first,second);f.ready();await first;f.mount();
  assert.equal(await f.loadYandexMaps('test-key'),f.api);
- assert.equal(f.calls(),1);assert.equal(f.scripts.length,0);
+ assert.equal(f.calls(),0);assert.equal(f.scripts.length,0);
 });
 
 test('a failed script load can be retried without retaining the failed script',async()=>{
@@ -46,7 +46,7 @@ test('a failed script load can be retried without retaining the failed script',a
  assert.equal(f.scripts[0].removed,true);
  const retry=f.loadYandexMaps('test-key');assert.equal(f.scripts.length,2);
  f.window.ymaps3=f.api;f.scripts[1].onload();f.ready();
- assert.equal(await retry,f.api);assert.equal(f.calls(),1);
+ assert.equal(await retry,f.api);assert.equal(f.calls(),0);
 });
 
 const {bindTelegramBackButton}=loadModule('telegram.ts');

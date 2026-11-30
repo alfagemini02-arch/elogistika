@@ -20,6 +20,7 @@ require.extensions['.ts']=(module,filename)=>{
 };
 const {listingSchema,listingStops,listingRoutePoints,listingLots,lotPeak,matchCargo}=require('../src/domain.ts');
 const {road,requiredRoad,parseRoadResponse}=require('../server/routing.ts');
+const {departureISO,draftLotSchema,remapCargoLots,restoreDraftFields,routeKey}=require('../src/listingDraft.ts');
 const stops=[{label:'A ombor',point:[65,40],note:''},{label:'B ombor',point:[66,40],note:''},{label:'C ombor',point:[67,40],note:''}];
 const lot=(pickup_stop,dropoff_stop,weight=8,volume=10,length=3)=>({title:'Mahsulot',pickup_stop,dropoff_stop,weight,volume,length});
 const input={id:'00000000-0000-4000-8000-000000000001',kind:'cargo',title:'Sinov yuki',origin:stops[0].label,destination:stops[2].label,pickup:stops[0].point,dropoff:stops[2].point,stops,
@@ -92,4 +93,36 @@ test('new listings reject a straight-line fallback when road routing is unavaila
  await assert.rejects(()=>requiredRoad(stops.map(s=>s.point),'',async()=>{throw new Error('must not call');}),error=>error.code==='ROUTING_UNAVAILABLE');
  const result=await requiredRoad(stops.map(s=>s.point),'test-key',async()=>({ok:true,json:async()=>data}));
  assert.equal(result.route_kind,'road');assert.equal(result.distance_km,170);
+});
+
+test('routing reports configuration, authorization and quota failures without losing the reason',async()=>{
+ const points=stops.map(s=>s.point);
+ await assert.rejects(()=>requiredRoad(points,'  '),e=>e.reason==='NOT_CONFIGURED'&&e.status===503);
+ for(const [status,reason] of [[401,'AUTH'],[403,'AUTH'],[429,'LIMIT'],[500,'PROVIDER']]){
+  await assert.rejects(()=>requiredRoad(points,'test-secret',async()=>({ok:false,status})),e=>e.code==='ROUTING_UNAVAILABLE'&&e.reason===reason&&e.status===503&&!e.message.includes('test-secret'));
+ }
+ await assert.rejects(()=>requiredRoad(points,'key',async()=>({ok:true,json:async()=>({route:{legs:[{status:'FAIL'}]}})})),e=>e.reason==='NO_ROUTE'&&e.status===422);
+});
+test('a route must visit the intermediate stop, not merely its endpoints',()=>{
+ const bad=structuredClone(data);bad.route.legs[0].steps[0].polyline.points[1]=[42,66];bad.route.legs[1].steps[0].polyline.points[0]=[42,66];
+ assert.equal(parseRoadResponse(bad,stops.map(s=>s.point)),null);
+ assert.equal(parseRoadResponse({route:{legs:[null,null]}},stops.map(s=>s.point)),null);
+});
+test('removing or reordering a stop preserves cargo for explicit correction',()=>{
+ const lots=[lot(0,1),lot(1,2)];
+ const next=remapCargoLots(lots,stops,[stops[0],stops[2]]);
+ assert.equal(next.length,2);assert.equal(next[0].dropoff_stop,-1);assert.equal(next[1].pickup_stop,-1);
+ assert.equal(next[0].weight,lots[0].weight);
+ const reordered=remapCargoLots(lots,stops,[stops[1],stops[0],stops[2]]);
+ assert.equal(reordered[0].pickup_stop,1);assert.equal(reordered[0].dropoff_stop,0);
+});
+test('draft restoration rejects wrong types and unknown fields, preserving defaults',()=>{
+ assert.deepEqual(restoreDraftFields({title:'',weight:'4',urgent:false},{title:'Mebel',weight:null,urgent:'yes',extra:'ignored'}),{title:'Mebel',weight:'4',urgent:false});
+ assert.equal(draftLotSchema.safeParse({...lot(0,1),title:'',weight:0,dropoff_stop:-1}).success,true,'unfinished cargo remains recoverable from a draft');
+});
+test('date validation catches expired drafts and invalid dates before submission',()=>{
+ const now=Date.now();assert.throws(()=>departureISO('',now));assert.throws(()=>departureISO('invalid',now));
+ assert.throws(()=>departureISO(new Date(now-86400000).toISOString(),now));assert.throws(()=>departureISO(new Date(now+31*86400000).toISOString(),now));
+ assert.equal(departureISO(new Date(now+3600000).toISOString(),now),new Date(now+3600000).toISOString());
+ assert.notEqual(routeKey([[65,40],[66,40]]),routeKey([[65,40],[67,40]]));
 });

@@ -22,6 +22,7 @@
     "dexie": "^4.2.0"
   },
   "devDependencies": {
+    "jsdom": "^20.0.3",
     "@types/node": "^24.0.0",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",

@@ -6,7 +6,7 @@ import { z } from 'zod';
 
 import { listingSchema, pointSchema, profileSchema, matchCargo, listingStops, listingRoutePoints, listingLots, type Point, type User, type Listing } from '../src/domain.js';
 import { demoListings } from '../src/demo.js';
-import { requiredRoad } from '../server/routing.js';
+import { requiredRoad, RoutingUnavailableError } from '../server/routing.js';
 type AdminActor={id:string;username:string;name:string;super_admin:boolean};
 const phoneSchema=z.string().trim().regex(/^\+998\d{9}$/,'Telefon +998901234567 shaklida bo‘lsin.');
 const passwordSchema=z.string().min(8).max(128);
@@ -197,6 +197,11 @@ export async function handler(req:IncomingMessage & {body?:unknown},res:ServerRe
     const admin=await adminActor(req,sql);
     if(action==='admin-me'&&method==='GET')return reply({admin});
     if(action==='admin-logout'&&method==='POST'){const raw=req.headers['x-admin-token'],token=Array.isArray(raw)?raw[0]:raw!;await sql`DELETE FROM admin_sessions WHERE token_hash=${digest(token)}`;return reply({ok:true});}
+    if(action==='admin-routing-check'&&method==='POST'){
+     await limit(sql,'admin-routing:'+admin.id,3,60);
+     const route=await requiredRoad([[69.2401,41.2995],[66.9597,39.6542]]);
+     return reply({ok:true,distance_km:route.distance_km});
+    }
     if(action==='admin-overview'&&method==='GET'){
      const [stats,recent,audit]=await Promise.all([
       sql`SELECT (SELECT count(*) FROM users) users,(SELECT count(*) FROM users WHERE NOT suspended) active_users,(SELECT count(*) FROM users WHERE created_at>=date_trunc('day',now())) new_users_today,(SELECT count(*) FROM listings) listings,(SELECT count(*) FROM listings WHERE status='active' AND expires_at>now()) active_listings,(SELECT count(*) FROM bookings) bookings,(SELECT count(*) FROM bookings WHERE status IN('accepted','loaded')) active_bookings,(SELECT count(*) FROM reports WHERE NOT resolved) open_reports`,
@@ -314,12 +319,13 @@ export async function handler(req:IncomingMessage & {body?:unknown},res:ServerRe
   }
   fail(404,'API amali topilmadi.');
  }catch(e){
+  // Classify provider errors before database conflict message matching.
+  if(e instanceof RoutingUnavailableError)return reply({error:e.message,code:e.code,reason:e.reason},e.status);
   if(e instanceof HttpError)return reply({error:e.message},e.status);
   if(e instanceof z.ZodError)return reply({error:e.issues.map(i=>`${i.path.join('.')}: ${i.message}`).join('; ')},400);
   if(e instanceof SyntaxError)return reply({error:'JSON formati noto‘g‘ri.'},400);
   const msg=e instanceof Error?e.message:'';const known:Record<string,string>={CAPACITY:'Tanlangan yo‘l segmentida mashina sig‘imi yetarli emas.',ROUTE:'Bekatlar mashina yo‘nalishiga yoki ularning ketma-ketligiga mos emas.',DEPARTURE:'Yuk va mashina jo‘nash vaqtlari 24 soatdan ko‘p farq qiladi.',FORBIDDEN:'Bu amal uchun ruxsat yo‘q.',CONFLICT:'Holat o‘zgargan. Ma’lumotlarni yangilang.',UNAVAILABLE:'E’lon band, yopilgan yoki muddati tugagan.',NOT_FOUND:'Ma’lumot topilmadi.',INCOMPATIBLE:'Kuzov, yuklash usuli, harorat yoki to‘lov shakli mos emas.',ACTIVE_BOOKING:'Avval faol buyurtmalarni yakunlang yoki bekor qiling.'};
-  const key=Object.keys(known).find(k=>msg.includes(k));if(key)return reply({error:known[key]},409);
-  if((e as {code?:string}).code==='ROUTING_UNAVAILABLE')return reply({error:'Avtomobil marshrutini hisoblab bo‘lmadi. Vercel’dagi YANDEX_ROUTER_API_KEY va Yandex Router API ruxsatini tekshiring.'},503);
+  const key=Object.keys(known).find(k=>new RegExp(`\\b${k}\\b`).test(msg));if(key)return reply({error:known[key]},409);
    if (['42P01', '42703'].includes(String((e as {code?: string}).code || ''))) {
     return reply({
      error: "Neon baza sxemasi eski. GitHub Actions'dagi Neon database migratsiyasini ishga tushiring."

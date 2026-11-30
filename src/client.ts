@@ -1,22 +1,22 @@
 import Dexie, { type EntityTable } from 'dexie';
 import type { Listing, User } from './domain';
-export class ApiError extends Error { constructor(public status:number,message:string){super(message);} }
+export class ApiError extends Error { constructor(public status:number,message:string,public code?:string,public reason?:string){super(message);} }
 export function getToken(){return sessionStorage.getItem('yolyuk-token');}
 export function saveAuth(token:string){sessionStorage.setItem('yolyuk-token',token);}
 export function getAdminToken(){return sessionStorage.getItem('elogistika-admin-token');}
 export function saveAdminAuth(token:string){sessionStorage.setItem('elogistika-admin-token',token);}
 export function clearAdminAuth(){sessionStorage.removeItem('elogistika-admin-token');}
-export async function api<T>(action:string,method='GET',body?:unknown,params:Record<string,string>={}):Promise<T>{
+export async function api<T>(action:string,method='GET',body?:unknown,params:Record<string,string>={},signal?:AbortSignal):Promise<T>{
  const query=new URLSearchParams({action,...params});const token=getToken();
- const res=await fetch(`/api?${query}`,{method,headers:{...(method!=='GET'?{'Content-Type':'application/json'}:{}),...(token?{Authorization:`Bearer ${token}`}:{})},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(20000)});
+ const res=await fetch(`/api?${query}`,{method,headers:{...(method!=='GET'?{'Content-Type':'application/json'}:{}),...(token?{Authorization:`Bearer ${token}`}:{})},body:body===undefined?undefined:JSON.stringify(body),signal:signal?AbortSignal.any([signal,AbortSignal.timeout(20000)]):AbortSignal.timeout(20000)});
  const data=await res.json().catch(()=>({error:'Server javobi o‘qilmadi. Vercel API sozlamasini tekshiring.'}));
- if(!res.ok)throw new ApiError(res.status,data.error||'So‘rov bajarilmadi.');return data;
+ if(!res.ok)throw new ApiError(res.status,data.error||'So‘rov bajarilmadi.',data.code,data.reason);return data;
 }
 export async function adminApi<T>(action:string,method='GET',body?:unknown,params:Record<string,string>={}):Promise<T>{
  const query=new URLSearchParams({action,...params});const token=getAdminToken();
  const res=await fetch(`/api?${query}`,{method,headers:{...(method!=='GET'?{'Content-Type':'application/json'}:{}),...(token?{'X-Admin-Token':token}:{})},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(20000)});
  const data=await res.json().catch(()=>({error:'Admin API javobi o‘qilmadi.'}));
- if(!res.ok)throw new ApiError(res.status,data.error||'Admin so‘rovi bajarilmadi.');return data;
+ if(!res.ok)throw new ApiError(res.status,data.error||'Admin so‘rovi bajarilmadi.',data.code,data.reason);return data;
 }
 type QueueItem={id:string;userId:string;action:'bookings'|'gps';method:string;body:unknown;created:number;error?:string;attempts:number;retryAt:number};
 const db=new Dexie('yolyuk-offline') as Dexie & { outbox:EntityTable<QueueItem,'id'>; cache:EntityTable<{key:string;items:Listing[];demo:boolean;at:number},'key'> };

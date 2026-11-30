@@ -16,12 +16,10 @@ export type YandexApi={
  YMapMarker:new (...args:any[])=>YEntity;
  YMapListener:new (...args:any[])=>YEntity;
  YMapFeature:new (...args:any[])=>YEntity;
- route?:(options:{points:Point[];type:'driving';bounds?:boolean})=>Promise<{toRoute:()=>{geometry:{coordinates:Point[]};properties?:{bounds?:[Point,Point];length?:number}}}[]>;
- getDefaultConfig?:()=>{setApikeys:(keys:{router:string})=>void};
 };
 
 // All map consumers share initialization, including the ready/configuration step.
-// Yandex locks the default config once a map has been created.
+// Routing uses the authenticated server API, with a separate Router key.
 let yandexLoader:Promise<YandexApi>|null=null;
 const yandexGlobal=()=> (window as typeof window&{ymaps3?:YandexApi}).ymaps3;
 
@@ -45,7 +43,6 @@ export function loadYandexMaps(key:string):Promise<YandexApi>{
  });
  yandexLoader=loaded.then(async api=>{
   await api.ready;
-  api.getDefaultConfig?.().setApikeys({router:key});
   return api;
  }).catch(error=>{yandexLoader=null;throw error;});
  return yandexLoader;
