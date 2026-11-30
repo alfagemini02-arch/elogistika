@@ -320,7 +320,11 @@ export async function handler(req:IncomingMessage & {body?:unknown},res:ServerRe
   const msg=e instanceof Error?e.message:'';const known:Record<string,string>={CAPACITY:'Tanlangan yo‘l segmentida mashina sig‘imi yetarli emas.',ROUTE:'Bekatlar mashina yo‘nalishiga yoki ularning ketma-ketligiga mos emas.',DEPARTURE:'Yuk va mashina jo‘nash vaqtlari 24 soatdan ko‘p farq qiladi.',FORBIDDEN:'Bu amal uchun ruxsat yo‘q.',CONFLICT:'Holat o‘zgargan. Ma’lumotlarni yangilang.',UNAVAILABLE:'E’lon band, yopilgan yoki muddati tugagan.',NOT_FOUND:'Ma’lumot topilmadi.',INCOMPATIBLE:'Kuzov, yuklash usuli, harorat yoki to‘lov shakli mos emas.',ACTIVE_BOOKING:'Avval faol buyurtmalarni yakunlang yoki bekor qiling.'};
   const key=Object.keys(known).find(k=>msg.includes(k));if(key)return reply({error:known[key]},409);
   if((e as {code?:string}).code==='ROUTING_UNAVAILABLE')return reply({error:'Avtomobil marshrutini hisoblab bo‘lmadi. Vercel’dagi YANDEX_ROUTER_API_KEY va Yandex Router API ruxsatini tekshiring.'},503);
-  if(['42P01','42703'].includes(String((e as {code?:string}).code||'')))return reply({error:'Neon baza sxemasi eski. GitHub Actions'dagi Neon database migratsiyasini ishga tushiring.'},503);
+   if (['42P01', '42703'].includes(String((e as {code?: string}).code || ''))) {
+    return reply({
+     error: "Neon baza sxemasi eski. GitHub Actions'dagi Neon database migratsiyasini ishga tushiring."
+    }, 503);
+   }
   if((e as {code?:string}).code==='23514'&&msg.includes('telegram_states'))return reply({error:'Telegram bot holati uchun 003 migratsiya bajarilmagan.'},503);
   if((e as {code?:string}).code==='23505')return reply({error:'Bunday taklif yoki yozuv allaqachon mavjud.'},409);
   console.error('API failure',{action,code:(e as {code?:string}).code||'INTERNAL',message:msg.slice(0,400)});return reply({error:'Serverda xatolik. Baza sozlamalari va server logini tekshiring.'},500);
