@@ -19,7 +19,7 @@ export type YandexApi={
 };
 
 // All map consumers share initialization, including the ready/configuration step.
-// Routing uses the authenticated server API, with a separate Router key.
+// Map consumers share one JavaScript SDK instance. Route lines are drawn locally.
 let yandexLoader:Promise<YandexApi>|null=null;
 const yandexGlobal=()=> (window as typeof window&{ymaps3?:YandexApi}).ymaps3;
 

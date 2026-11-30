@@ -18,8 +18,7 @@ require.extensions['.ts']=(module,filename)=>{
  const output=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}});
  module._compile(output.outputText,filename);
 };
-const {listingSchema,listingStops,listingRoutePoints,listingLots,lotPeak,matchCargo}=require('../src/domain.ts');
-const {road,requiredRoad,parseRoadResponse}=require('../server/routing.ts');
+const {listingSchema,listingStops,listingRoutePoints,listingLots,lotPeak,matchCargo,drawnRoute}=require('../src/domain.ts');
 const {departureISO,draftLotSchema,remapCargoLots,restoreDraftFields,routeKey}=require('../src/listingDraft.ts');
 const stops=[{label:'A ombor',point:[65,40],note:''},{label:'B ombor',point:[66,40],note:''},{label:'C ombor',point:[67,40],note:''}];
 const lot=(pickup_stop,dropoff_stop,weight=8,volume=10,length=3)=>({title:'Mahsulot',pickup_stop,dropoff_stop,weight,volume,length});
@@ -73,40 +72,14 @@ test('matching rejects incompatible loading, temperature and departure',()=>{
  assert.equal(matchCargo({...truck,body:'ref',temp_min:-10,temp_max:0},{...listing,body:'ref',temp_min:-20,temp_max:0},15,true),null);
  assert.equal(matchCargo(truck,{...listing,departure:new Date(Date.now()+3*86400000).toISOString()},15,true),null);
 });
-const data={route:{legs:[{status:'OK',steps:[{length:85000,polyline:{points:[[40,65],[40,66]]}},{duration:30}]},{status:'OK',steps:[{length:85000,polyline:{points:[[40,66],[40,67]]}}]}]}};
-test('routing swaps coordinates, deduplicates boundaries and accepts waiting steps',()=>{
- assert.deepEqual(parseRoadResponse(data,stops.map(s=>s.point)),{route:[[65,40],[66,40],[67,40]],route_kind:'road',distance_km:170});
+test('map-drawn route preserves every selected point and calculates an approximate distance',()=>{
+ const points=stops.map(stop=>stop.point),result=drawnRoute(points);
+ assert.deepEqual(result.route,points);assert.equal(result.route_kind,'approximate');
+ assert.ok(result.distance_km>0);
 });
-test('routing rejects missing legs, invalid geometry and partial routes',()=>{
- for(const invalid of [{},{route:{legs:[]}},{route:{legs:[{status:'FAIL',steps:[]}]}}])assert.equal(parseRoadResponse(invalid,stops.map(s=>s.point)),null);
- const bad=structuredClone(data);bad.route.legs[0].steps[0].polyline.points[0][0]=NaN;
- assert.equal(parseRoadResponse(bad,stops.map(s=>s.point)),null);
-});
-test('missing key, provider failure and network errors preserve every waypoint',async()=>{
- const points=stops.map(s=>s.point);
- for(const fetcher of [async()=>({ok:false}),async()=>{throw new Error('Offline');},async()=>({ok:true,json:async()=>({})})]){
-  const result=await road(points,'test-key',fetcher);assert.equal(result.route_kind,'approximate');assert.deepEqual(result.route,points);
- }
- const result=await road(points,'',async()=>{throw new Error('must not call');});assert.equal(result.route_kind,'approximate');
-});
-test('new listings reject a straight-line fallback when road routing is unavailable',async()=>{
- await assert.rejects(()=>requiredRoad(stops.map(s=>s.point),'',async()=>{throw new Error('must not call');}),error=>error.code==='ROUTING_UNAVAILABLE');
- const result=await requiredRoad(stops.map(s=>s.point),'test-key',async()=>({ok:true,json:async()=>data}));
- assert.equal(result.route_kind,'road');assert.equal(result.distance_km,170);
-});
-
-test('routing reports configuration, authorization and quota failures without losing the reason',async()=>{
- const points=stops.map(s=>s.point);
- await assert.rejects(()=>requiredRoad(points,'  '),e=>e.reason==='NOT_CONFIGURED'&&e.status===503);
- for(const [status,reason] of [[401,'AUTH'],[403,'AUTH'],[429,'LIMIT'],[500,'PROVIDER']]){
-  await assert.rejects(()=>requiredRoad(points,'test-secret',async()=>({ok:false,status})),e=>e.code==='ROUTING_UNAVAILABLE'&&e.reason===reason&&e.status===503&&!e.message.includes('test-secret'));
- }
- await assert.rejects(()=>requiredRoad(points,'key',async()=>({ok:true,json:async()=>({route:{legs:[{status:'FAIL'}]}})})),e=>e.reason==='NO_ROUTE'&&e.status===422);
-});
-test('a route must visit the intermediate stop, not merely its endpoints',()=>{
- const bad=structuredClone(data);bad.route.legs[0].steps[0].polyline.points[1]=[42,66];bad.route.legs[1].steps[0].polyline.points[0]=[42,66];
- assert.equal(parseRoadResponse(bad,stops.map(s=>s.point)),null);
- assert.equal(parseRoadResponse({route:{legs:[null,null]}},stops.map(s=>s.point)),null);
+test('map-drawn route removes only adjacent duplicate coordinates',()=>{
+ const result=drawnRoute([[65,40],[65,40],[66,40]]);
+ assert.deepEqual(result.route,[[65,40],[66,40]]);assert.ok(result.distance_km>0);
 });
 test('removing or reordering a stop preserves cargo for explicit correction',()=>{
  const lots=[lot(0,1),lot(1,2)];

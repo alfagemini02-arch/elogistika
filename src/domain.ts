@@ -50,6 +50,11 @@ export function routePointsFromStops(stops:Stop[],guides:RouteGuide[]=[]):Point[
   if(stops.length)points.push(stops.at(-1)!.point);
   return points;
 }
+export function drawnRoute(points:Point[]){
+  const route=points.filter((point,index)=>index===0||distance(points[index-1],point)>.001);
+  const distance_km=Math.round(route.slice(1).reduce((sum,point,index)=>sum+distance(route[index],point),0)*10)/10;
+  return {route,route_kind:'approximate' as const,distance_km};
+}
 export function listingRoutePoints(value:Pick<Listing,'stops'|'route_guides'|'origin'|'destination'|'pickup'|'dropoff'>):Point[]{
   return routePointsFromStops(listingStops(value),value.route_guides||[]);
 }

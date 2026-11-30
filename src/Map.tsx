@@ -75,8 +75,7 @@ export default function LogisticsMap({items,selected,onSelect,dark}:{items:Listi
   if(!selected||selected.route.length<2)return;
   let active=true;
   const draw=(points:Point[])=>{if(!active)return;const feature=new ymaps.YMapFeature({id:'selected-route',geometry:{type:'LineString',coordinates:points},style:{stroke:[{color:'rgba(255,255,255,.92)',width:10},{color:'#087f51',width:5}],simplificationRate:0}});route.current=feature;instance.addChild(feature);instance.update({location:{bounds:routeBounds(points),duration:600,easing:'ease-in-out'}});};
-  if(selected.route_kind==='road')draw(selected.route);
-  else setMessage("Bu e’lon uchun tasdiqlangan avtomobil marshruti mavjud emas.");
+  draw(selected.route);
   return()=>{active=false;};
  },[selected?.id,selected?.route,selected?.route_kind,ready]);
 
@@ -88,6 +87,6 @@ export default function LogisticsMap({items,selected,onSelect,dark}:{items:Listi
  return <div className="map-area"><div ref={root} className="map-canvas" aria-label="Yandex xaritasidagi O‘zbekiston logistika e’lonlari"/>
   <div className="map-controls"><button aria-label="Xaritani yaqinlashtirish" onClick={()=>changeZoom(1)}><Plus size={20}/></button><button aria-label="Xaritani uzoqlashtirish" onClick={()=>changeZoom(-1)}><Minus size={20}/></button><span/><button aria-label="Mening joylashuvim" onClick={locate}><LocateFixed size={20}/></button><button aria-label="O‘zbekistonni ko‘rsatish" onClick={()=>map.current?.update({location:{center:[66.8,40.7],zoom:6.2,duration:500}})}><Layers size={20}/></button></div>
   {message&&<div className="map-warning" role="status"><MapPin size={16}/><span>{message}</span><button aria-label="Xabarni yopish" onClick={()=>setMessage('')}>×</button></div>}
-  <div className="map-legend"><span><i className="dot green"/>Mashina</span><span><i className="dot orange"/>Yuk</span><span className="route-legend">— Avtomobil yo‘li</span></div>
+  <div className="map-legend"><span><i className="dot green"/>Mashina</span><span><i className="dot orange"/>Yuk</span><span className="route-legend">— Tanlangan yo'nalish</span></div>
  </div>;
 }

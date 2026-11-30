@@ -52,7 +52,6 @@ const user={id:'00000000-0000-4000-8000-000000000002',role:'driver',name:'Haydov
 let root;
 async function render(element){if(!root)root=createRoot(document.getElementById('root'));await act(async()=>{root.render(element)});}
 async function settle(){await act(async()=>{await new Promise(resolve=>setTimeout(resolve,950))});}
-const route=points=>({route:points,route_kind:'road',distance_km:310});
 const button=text=>[...document.querySelectorAll('button')].find(b=>b.textContent.includes(text));
 async function click(element){assert.ok(element);await act(async()=>{element.click()});}
 async function input(element,value){assert.ok(element);await act(async()=>{
@@ -65,10 +64,10 @@ afterEach(async()=>{if(root){await act(async()=>root.unmount());root=null}localS
 
 test('all listing steps work, later payment fields do not block details, and double submit sends once',async()=>{
  let finish,created=0;
- requestImpl=async(action,body)=>action==='route-preview'?route(body.points):new Promise(resolve=>{finish=resolve});
+ requestImpl=async()=>new Promise(resolve=>{finish=resolve});
  localStorage.setItem('elogistika-draft-'+user.id,JSON.stringify({draft:{title:'MAN sinov',payment_term:'',price:'12345'}}));
  await render(React.createElement(ListingForm,{user,demo:false,onCreated:()=>created++}));await settle();
- assert.equal(requestCalls.filter(c=>c.action==='route-preview').length,1);
+ assert.equal(requestCalls.length,0,'route drawing must not call a Router API');
  await submit();assert.ok(document.querySelector('.form-grid.three'));
  assert.equal(document.querySelector('input[type=number]').value,'20','driver starts with truck capacity');
  await submit();assert.ok(document.querySelector('.route-summary'),'step 3 reached despite empty payment term');
@@ -80,26 +79,21 @@ test('all listing steps work, later payment fields do not block details, and dou
  await act(async()=>finish({item:{}}));assert.equal(created,1);assert.equal(localStorage.getItem('elogistika-draft-'+user.id),null);
 });
 
-test('authorization error remains visible and moving points does not spam the provider',async()=>{
- requestImpl=async()=>{throw new ApiError(503,'Router ruxsati yo‘q','ROUTING_UNAVAILABLE','AUTH')};
- function Editor(){const [stops,setStops]=React.useState([{label:'Toshkent',point:cities.Toshkent,note:''},{label:'Samarqand',point:cities.Samarqand,note:''}]);return React.createElement(RouteEditor,{stops,onChange:setStops,guides:[],onGuidesChange:()=>{}})}
- await render(React.createElement(Editor));await settle();
- assert.ok(document.body.textContent.includes('Router ruxsati yo‘q'));
- await input(document.querySelector('select'),'Buxoro');await settle();assert.equal(requestCalls.length,1);
- assert.ok(document.body.textContent.includes('Router ruxsati yo‘q'));
- await click(button('Qayta hisoblash'));assert.equal(requestCalls.length,2);
-});
-
-test('an old route response cannot make a newly selected route ready',async()=>{
- const pending=[],ready=[];
- requestImpl=(action,body)=>new Promise(resolve=>pending.push({resolve,body}));
+test('changing a stop redraws the route locally without calling an API',async()=>{
+ requestImpl=async()=>{throw new Error('route drawing must stay local')};
+ const ready=[];
  function Editor(){const [stops,setStops]=React.useState([{label:'Toshkent',point:cities.Toshkent,note:''},{label:'Samarqand',point:cities.Samarqand,note:''}]);return React.createElement(RouteEditor,{stops,onChange:setStops,guides:[],onGuidesChange:()=>{},onReadyChange:value=>ready.push(value)})}
- await render(React.createElement(Editor));await settle();
- await input(document.querySelector('select'),'Buxoro');await settle();assert.equal(pending.length,2);
- await act(async()=>pending[0].resolve(route(pending[0].body.points)));assert.equal(ready.filter(Boolean).length,0);
- await act(async()=>pending[1].resolve(route(pending[1].body.points)));assert.equal(ready.at(-1),routeKey(pending[1].body.points));
+ await render(React.createElement(Editor));
+ assert.ok(document.body.textContent.includes('taxminiy masofa'));assert.equal(requestCalls.length,0);
+ await input(document.querySelector('select'),'Buxoro');
+ assert.equal(requestCalls.length,0);assert.equal(ready.at(-1),routeKey([cities.Buxoro,cities.Samarqand]));
 });
-
+test('the listing can advance even when the map tile SDK is still loading',async()=>{
+ requestImpl=async()=>{throw new Error('route drawing must stay local')};
+ localStorage.setItem('elogistika-draft-'+user.id,JSON.stringify({draft:{title:'API siz yo‘nalish'}}));
+ await render(React.createElement(ListingForm,{user,demo:false,onCreated:()=>{}}));
+ await submit();assert.ok(document.querySelector('.form-grid.three'));assert.equal(requestCalls.length,0);
+});
 test('changing the modal close callback does not close and reopen its map container',async()=>{
  const before=modalOpens;
  await render(React.createElement(Modal,{title:'Sinov',onClose:()=>{}},'Form'));

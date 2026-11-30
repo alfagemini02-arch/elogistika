@@ -1,13 +1,13 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Check, LocateFixed, MapPin, Plus, Route, Search, Trash2, Waypoints, Minus, Maximize2 } from 'lucide-react';
-import { api, ApiError } from './client';
+import { api } from './client';
 import { routeBounds } from './Map';
 import { loadYandexMaps, type YandexApi } from './yandex';
 import { routeKey } from './listingDraft';
-import { cities, distance, pointSchema, routePointsFromStops, type Point, type RouteGuide, type Stop } from './domain';
+import { cities, distance, drawnRoute, pointSchema, routePointsFromStops, type Point, type RouteGuide, type Stop } from './domain';
 export type { Stop } from './domain';
 
-type RoutePreview={route:Point[];route_kind:'road';distance_km:number};
+type RoutePreview={route:Point[];route_kind:'approximate';distance_km:number};
 type EditMode='stops'|'guides';
 type Props={
  stops:Stop[];
@@ -20,19 +20,19 @@ type Props={
 
 export default function RouteEditor({stops,onChange,guides,onGuidesChange,demo=false,onReadyChange}:Props){
  const [active,setActive]=useState(0),[query,setQuery]=useState(''),[results,setResults]=useState<Stop[]>([]);
- const [error,setError]=useState(''),[routeError,setRouteError]=useState(''),[busy,setBusy]=useState(false),[routing,setRouting]=useState(false);
+ const [error,setError]=useState(''),[busy,setBusy]=useState(false);
  const [preview,setPreview]=useState<RoutePreview|null>(null),[ready,setReady]=useState(false),[mapAttempt,setMapAttempt]=useState(0),[mapError,setMapError]=useState('');
  const [mode,setMode]=useState<EditMode>('stops'),[guideSegment,setGuideSegment]=useState(0),[editingGuide,setEditingGuide]=useState<number|null>(null);
  const root=useRef<HTMLDivElement>(null),map=useRef<any>(null),sdk=useRef<YandexApi|null>(null),entities=useRef<any[]>([]);
  const latest=useRef({stops,guides,active,mode,guideSegment,editingGuide,onChange,onGuidesChange});
  latest.current={stops,guides,active,mode,guideSegment,editingGuide,onChange,onGuidesChange};
- const revision=useRef(0),request=useRef<AbortController|null>(null),searchRequest=useRef<AbortController|null>(null),blocked=useRef(false);
+ const searchRequest=useRef<AbortController|null>(null);
  const mounted=useRef(true),readyCallback=useRef(onReadyChange);readyCallback.current=onReadyChange;
  const pointKey=routeKey(routePointsFromStops(stops,guides));
  const currentKey=useRef(pointKey);currentKey.current=pointKey;
  const selectionKey=`${mode}:${active}:${guideSegment}:${editingGuide}`;
  const currentSelection=useRef(selectionKey);currentSelection.current=selectionKey;
- useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;revision.current++;request.current?.abort();searchRequest.current?.abort();};},[]);
+ useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;searchRequest.current?.abort();};},[]);
  useEffect(()=>{searchRequest.current?.abort();setBusy(false);setResults([]);},[selectionKey,query]);
 
  function choose(point:Point,label?:string,index=latest.current.active){
@@ -64,26 +64,11 @@ export default function RouteEditor({stops,onChange,guides,onGuidesChange,demo=f
  function editGuide(index:number){const guide=guides[index];if(!guide)return;setGuideSegment(guide.segment);setEditingGuide(index);setMode('guides');setError('');map.current?.update({location:{center:guide.point,zoom:14,duration:350}});}
  function removeGuide(index:number){onGuidesChange(guides.filter((_,i)=>i!==index));if(editingGuide===index)setEditingGuide(null);}
  function segmentLabel(segment:number){return `${stops[segment]?.label||segment+1} → ${stops[segment+1]?.label||segment+2}`;}
- async function calculate(manual=false){
-  if(blocked.current&&!manual)return;
-  if(manual)blocked.current=false;
-  request.current?.abort();
-  const controller=new AbortController();request.current=controller;
-  const version=++revision.current,points=routePointsFromStops(latest.current.stops,latest.current.guides),key=routeKey(points);
-  const isCurrent=()=>mounted.current&&!controller.signal.aborted&&version===revision.current&&key===currentKey.current;
-  setRouting(true);setRouteError('');setPreview(null);readyCallback.current?.(null);
-  try{
-   if(demo)throw new Error('Demo rejimida marshrut hisoblanmaydi va e’lon saqlanmaydi. Hisobingizga kirib foydalaning.');
-   const result=await api<RoutePreview>('route-preview','POST',{points},{},controller.signal);
-   if(result.route_kind!=='road'||!Array.isArray(result.route)||result.route.length<2||!Number.isFinite(result.distance_km)||result.distance_km<=0)throw new Error('Marshrut xizmati to‘liq avtomobil yo‘lini qaytarmadi.');
-   if(!isCurrent())return;
-   setPreview(result);readyCallback.current?.(key);
-   map.current?.update({location:{bounds:routeBounds(result.route),duration:500,easing:'ease-in-out'}});
-  }catch(error){
-   if(!isCurrent())return;
-   if(error instanceof ApiError&&(['AUTH','NOT_CONFIGURED','LIMIT'].includes(error.reason||'')||[401,403,429].includes(error.status)))blocked.current=true;
-   setRouteError(error instanceof Error?error.message:'Marshrut hisoblanmadi. Qayta urinib ko‘ring.');
-  }finally{if(isCurrent())setRouting(false);}
+ function calculate(){
+  const points=routePointsFromStops(latest.current.stops,latest.current.guides),key=routeKey(points);
+  const result=drawnRoute(points);
+  setPreview(result);readyCallback.current?.(key);
+  if(map.current&&result.route.length>1)map.current.update({location:{bounds:routeBounds(result.route),duration:350,easing:'ease-in-out'}});
  }
 
  useEffect(()=>{
@@ -100,11 +85,9 @@ export default function RouteEditor({stops,onChange,guides,onGuidesChange,demo=f
   return()=>{alive=false;entities.current=[];setReady(false);map.current?.destroy?.();map.current=null;sdk.current=null;};
  },[mapAttempt]);
  useEffect(()=>{
-  revision.current++;request.current?.abort();setPreview(null);setRouting(false);readyCallback.current?.(null);
-  if(!ready||blocked.current)return;
-  const timer=setTimeout(()=>void calculate(),900);
-  return()=>{clearTimeout(timer);request.current?.abort();};
- },[pointKey,ready]);
+  const points=routePointsFromStops(stops,guides),result=drawnRoute(points);
+  setPreview(result);readyCallback.current?.(pointKey);
+ },[pointKey]);
  useEffect(()=>{if(active>=stops.length)setActive(Math.max(0,stops.length-1));if(guideSegment>=stops.length-1)setGuideSegment(Math.max(0,stops.length-2));},[stops.length]);
  useEffect(()=>{
   if(!ready||!map.current||!sdk.current)return;
@@ -170,10 +153,9 @@ export default function RouteEditor({stops,onChange,guides,onGuidesChange,demo=f
   {results.length>0&&<div className="address-results">{results.map((result,index)=><button type="button" className="address-result" key={index} onClick={()=>{choose(result.point,result.label);setResults([]);map.current?.update({location:{center:result.point,zoom:15,duration:350}});}}><MapPin/>{result.label}</button>)}</div>}
   <div className={`route-picker-wrap ${mode==='guides'?'guide-mode':''}`}><div className="route-picker-map" ref={root} aria-label="Bekat va yo‘nalishlarni tanlash xaritasi"/>
    {ready&&<div className="route-map-controls"><button type="button" aria-label="Yaqinlashtirish" onClick={()=>zoom(1)}><Plus/></button><button type="button" aria-label="Uzoqlashtirish" onClick={()=>zoom(-1)}><Minus/></button><button type="button" aria-label="Barcha bekatlarni ko‘rsatish" onClick={()=>map.current?.update({location:{bounds:routeBounds(routePointsFromStops(stops,guides)),duration:350}})}><Maximize2/></button></div>}
-   {!ready&&<div className="route-map-state" role="status">{mapError||"Xarita yuklanmoqda…"}{mapError&&<button type="button" className="secondary" onClick={()=>setMapAttempt(value=>value+1)}>Xaritani qayta yuklash</button>}</div>}{mode==='guides'&&<div className="route-map-instruction"><Waypoints/> Kerakli yo‘l ustiga bosing</div>}{routing&&<div className="route-calculating" role="status"><span/> Avtomobil yo‘li hisoblanmoqda…</div>}</div>
+   {!ready&&<div className="route-map-state" role="status">{mapError||"Xarita yuklanmoqda…"}{mapError&&<button type="button" className="secondary" onClick={()=>setMapAttempt(value=>value+1)}>Xaritani qayta yuklash</button>}</div>}{mode==='guides'&&<div className="route-map-instruction"><Waypoints/> Kerakli yo‘l ustiga bosing</div>}</div>
   {mode==='stops'&&<label className="field"><span>Darvoza va mo‘ljal</span><input maxLength={300} placeholder="Masalan, 2-darvoza, ombor yonida" value={stops[active]?.note||''} onChange={e=>onChange(stops.map((s,i)=>i===active?{...s,note:e.target.value}:s))}/></label>}
-  <div className={preview?'route-result ready':'route-result'}><Route/><div><strong>{preview?String(preview.distance_km)+' km · avtomobil yo‘li':routing?'Marshrut hisoblanmoqda':'Marshrut tayyor emas'}</strong><small>{preview?`Yandex avtomobil yo‘llari bo‘yicha hisoblandi${guides.length?` · ${guides.length} ta yo‘nalish nuqtasi`:''}.`:'Nuqtalarni belgilang yoki qayta hisoblang.'}</small></div><button type="button" className="secondary small" disabled={routing} onClick={()=>void calculate(true)}>{routing?'Kutilmoqda':'Qayta hisoblash'}</button></div>
-  {routeError&&<div className="form-error" role="alert">{routeError}</div>}
+  <div className={preview?'route-result ready':'route-result'}><Route/><div><strong>{preview?String(preview.distance_km)+' km · taxminiy masofa':'Yo‘nalish tayyor emas'}</strong><small>{preview?`Xaritada ${preview.route.length} ta nuqta birlashtirildi${guides.length?` · ${guides.length} ta qo‘shimcha yo‘nalish nuqtasi`:''}. Chiziqni avtomobil yo‘liga moslash uchun qo‘lda yo‘naltiring.`:'Kamida ikkita nuqtani belgilang.'}</small></div><button type="button" className="secondary small" onClick={calculate}>Qayta chizish</button></div>
   {error&&<div className="form-error" role="alert">{error}</div>}
  </section>;
 }

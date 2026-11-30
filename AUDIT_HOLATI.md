@@ -9,7 +9,7 @@ Sana: 2026-11-30. Ish mavjud loyiha papkasida davom ettirildi. GitHub/Vercel/Neo
 - `008_cargo_lots_and_booking_integrity.sql`: segment sig‘imi, eski e’lonlarni moslash, eski buyurtma sig‘imini saqlash, qayta hisoblash, yagona satr qulf tartibi.
 - Qarshi tomon qabul qilishi, vaqt/marshrut/telefon/jihoz tekshiruvi, yetkazish va bekor qilish cheklovlari saqlandi.
 - Admin yopishi va bekor qilishi audit yozuvi bilan bir tranzaksiyaga o‘tkazildi.
-- Server Router API va HTTP Geocoder kalitlari alohida qilindi; xarita saqlangan geometriyadan foydalanadi.
+- Yo'nalish bekatlar va qo'shimcha nuqtalardan xaritaning o'zida chiziladi; alohida Router API talab qilinmaydi. HTTP Geocoder faqat manzil qidiruvi uchun qoladi.
 - Shahar tanlovi bekat koordinatasini yangilaydi. GPS kechikkan javobi boshqa bekatni o‘zgartirmaydi. Eski marshrut javobi yangi bekatlar ustiga yozilmaydi.
 - Yuk partiyalari shakli, bekatlar/mo‘ljallar/partiyalar tafsiloti, mobil va tungi ranglar moslandi.
 - Haqiqiy feed uchun takroriy frontend filtri olib tashlandi. Qo‘shimcha yuklangan natijalar keyingi yangilanishda saqlanadi; limit 1000, filtr bo‘yicha kesh ajratilgan.
@@ -24,7 +24,7 @@ Sana: 2026-11-30. Ish mavjud loyiha papkasida davom ettirildi. GitHub/Vercel/Neo
 
 `LOCAL_NODE_MODULES` orqali shu kompyuterdagi mavjud TypeScript/Zod paketlaridan foydalanildi.
 
-- `npm test`: 14 ta test, 14 tasi muvaffaqiyatli. Server importlari, `config` va demo `listings` endpointlarining JavaScript ESM yuklanishi ham tekshirildi.
+- `npm test`: 30 ta test, 30 tasi muvaffaqiyatli. Server importlari, `config`, demo `listings`, API'siz yo'nalish va e'lonni saqlash oqimi ham tekshirildi.
 - `node scripts/check-local.cjs`: 0 diagnostika. Bu yordamchi tekshiruv; Neon/Dexie uchun stub deklaratsiyalari bor, to‘liq dependency/build tekshiruvi emas.
 - `npm run build`: mahalliy paketlar o‘rnatilmagani sababli `tsc is not recognized` xatosi bilan to‘xtadi; build tayyorlanmadi.
 - `npm install --ignore-scripts --no-audit --no-fund --fetch-retries=0 --fetch-timeout=20000`: `ENOTFOUND registry.npmjs.org`. Paket o‘rnatish va lockfile yaratish amalga oshmadi.
@@ -41,9 +41,9 @@ To‘liq `npm run build`, brauzerda ishlash, PostgreSQL/PostGIS migratsiya va tr
 1. Internet ishlaydigan muhitda paketlarni o‘rnating, test va buildni bajaring; lockfile’ni saqlang.
 2. Yangi fayllar bilan kodni repositoryga yuboring; `Verify application` natijasini tekshiring.
 3. `Neon database` orqali bajarilmagan 005-009 migratsiyalar qo'llansin. Eski 001-008 fayllar o'zgartirilmagan.
-4. Vercel’da `YANDEX_ROUTER_API_KEY` va `YANDEX_GEOCODER_API_KEY` server o‘zgaruvchilarini kiriting. `VITE_YANDEX_MAPS_API_KEY` brauzer xaritasi uchun qoladi.
+4. Vercel'da manzil qidiruvi kerak bo'lsa `YANDEX_GEOCODER_API_KEY`ni kiriting. `VITE_YANDEX_MAPS_API_KEY` brauzer xaritasi uchun qoladi; Router kaliti kerak emas.
 5. Migratsiyadan keyin Vercel qayta deployi va haqiqiy hisoblarda yakuniy sinov kerak.
 
 ## Cheklovlar
 
-Partiyalar bir transportga bitta booking sifatida beriladi; alohida tashuvchilarga bo‘lib berish yoki partiya bo‘yicha qisman yetkazish holati yo‘q. Router umumiy avtomobil yo‘lini beradi, yuk avtomobili gabarit cheklovlarini kafolatlamaydi. O‘zini kesuvchi/yopiq qaytish yo‘llari uchun segment proyeksiyasi alohida rivojlantirilishi kerak. Production deploy bu vazifada amalga oshirilmadi.
+Partiyalar bir transportga bitta booking sifatida beriladi; alohida tashuvchilarga bo'lib berish yoki partiya bo'yicha qisman yetkazish holati yo'q. Yo'nalish xaritada qo'lda belgilangan nuqtalar bo'yicha chiziladi va avtomobil yo'liga avtomatik yopishmaydi. O'zini kesuvchi yoki yopiq qaytish yo'llari uchun segment proyeksiyasi alohida rivojlantirilishi kerak. Production deploy bu vazifada amalga oshirilmadi.

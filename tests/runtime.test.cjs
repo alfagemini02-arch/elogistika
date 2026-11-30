@@ -11,7 +11,7 @@ const project=path.resolve(__dirname,'..');
 
 function compiledRuntime(){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'elogistika-runtime-'));
- const files=['api/handler.ts','server/routing.ts','src/domain.ts','src/demo.ts','src/telegram.ts'];
+ const files=['api/handler.ts','src/domain.ts','src/demo.ts','src/telegram.ts'];
  fs.writeFileSync(path.join(root,'package.json'),'{"type":"module"}');
  for(const relative of files){
   const source=fs.readFileSync(path.join(project,relative),'utf8');
@@ -30,7 +30,7 @@ function compiledRuntime(){
 test('emitted API local imports resolve without TypeScript files or extension guessing',()=>{
  const runtime=compiledRuntime();
  try{
-  for(const relative of ['api/handler.js','server/routing.js','src/demo.js','src/domain.js']){
+  for(const relative of ['api/handler.js','src/demo.js','src/domain.js']){
    const filename=path.join(runtime.root,relative);
    const source=ts.createSourceFile(filename,fs.readFileSync(filename,'utf8'),ts.ScriptTarget.ES2022,true,ts.ScriptKind.JS);
    for(const statement of source.statements){
@@ -43,7 +43,7 @@ test('emitted API local imports resolve without TypeScript files or extension gu
  }finally{runtime.close();}
 });
 
-test('native Node ESM loads demo, routing and Telegram modules after compilation',()=>{
+test('native Node ESM loads API, demo and Telegram modules after compilation',()=>{
  const runtime=compiledRuntime();
  try{
   // Only resolve installed third-party dependencies; local imports use unmodified Node ESM resolution.
@@ -57,14 +57,12 @@ test('native Node ESM loads demo, routing and Telegram modules after compilation
   fs.writeFileSync(runner,`import assert from 'node:assert/strict';
 import handler from './api/handler.js';
 import {demoListings} from './src/demo.js';
-import {road} from './server/routing.js';
 import {initializeTelegramView} from './src/telegram.js';
 assert.ok(demoListings.length>0);
 assert.ok(demoListings.every(item=>item.pickup.length===2&&item.route.length>=2));
 async function request(action){let body;const headers={};const response={statusCode:200,setHeader(k,v){headers[k]=v},end(value){body=JSON.parse(value)}};await handler({url:'/api?action='+action,method:'GET',headers:{}},response);return {status:response.statusCode,body,headers};}
 const config=await request('config');assert.equal(config.status,200);assert.equal(config.body.demo,true);
 const listings=await request('listings');assert.equal(listings.status,200);assert.equal(listings.body.demo,true);assert.ok(listings.body.items.length>0);
-assert.equal((await road([[65,40],[66,40]],'')).route_kind,'approximate');
 const calls=[];
 const app={initData:'',ready(){calls.push('ready')},expand(){calls.push('expand')},isVersionAtLeast(v){assert.equal(v,'7.7');return false},disableVerticalSwipes(){calls.push('disable')},enableVerticalSwipes(){calls.push('enable')}};
 initializeTelegramView(app)();assert.deepEqual(calls,[]);

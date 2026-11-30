@@ -4,7 +4,7 @@
 
 ## Tuzilma
 
-Frontend React, TypeScript va Vite asosida. `api/handler.ts` Vercel Node Function barcha API amallariga xizmat qiladi. Baza Neon PostgreSQL + PostGIS. Oflayn navbat Dexie/IndexedDB’da. Yandex Maps JavaScript API 3.0 brauzer xaritasini ko‘rsatadi; `server/routing.ts` server Router API javobini tekshiradi. Qo‘shimcha doimiy server, Redis yoki WebSocket yo‘q.
+Frontend React, TypeScript va Vite asosida. `api/handler.ts` Vercel Node Function barcha API amallariga xizmat qiladi. Baza Neon PostgreSQL + PostGIS. Oflayn navbat Dexie/IndexedDB'da. Yandex Maps JavaScript API 3.0 brauzer xaritasini ko'rsatadi. Qo'shimcha doimiy server, Redis yoki WebSocket yo'q.
 
 `src/domain.ts` frontend va server uchun bir xil Zod sxemalari, bekatlar, yuk partiyalari va moslik hisobini beradi. API ichidagi eski takroriy sxema olib tashlangan. Asosiy ro‘yxat 30 soniyada yangilanadi; qidiruvda qisqa kechikish ortiqcha so‘rovlarni kamaytiradi.
 
@@ -22,7 +22,7 @@ Eski 001-008 migratsiyalar o'zgartirilmagan. 008 migratsiya yuk partiyalarini qo
 
 ## Marshrut va moslik
 
-Brauzer Yandex JavaScript API `route({type:'driving'})` funksiyasi bilan muharrirda avtomobil yo'lini tez ko'rsatadi. Hisoblash nuqtalari bekatlar va ularning orasidagi yo'nalish nuqtalaridan tartib bilan tuziladi. Server `YANDEX_ROUTER_API_KEY` orqali shu to'liq ketma-ketlikni Router API'ga beradi va e'lon saqlanishidan oldin marshrutni mustaqil qayta hisoblaydi. Javobdagi `[latitude, longitude]` koordinatalari dastur formatiga aylantiriladi. Qisman, xato yoki yaroqsiz javob bazaga saqlanmaydi. Kalit yoki xizmat bo'lmasa yangi e'lon yaratish 503 xato bilan to'xtaydi; to'g'ri chiziqli fallback yo'q.
+Brauzer bekatlar va ularning orasidagi qo'shimcha yo'nalish nuqtalarini tartib bilan `LineString` ko'rinishida birlashtiradi. Masofa shu nuqtalar orasidagi geodezik masofalar yig'indisidan taxminiy hisoblanadi. Server e'lonni saqlashda ayni deterministik hisobni takrorlaydi. Alohida Router API kaliti yoki tashqi marshrut so'rovi yo'q. Chiziq avtomobil yo'liga avtomatik moslashmaydi; foydalanuvchi kerakli yo'l bo'ylab qo'shimcha nuqtalar qo'yadi.
 
 Xarita, PostGIS qidiruvi va sig‘im hisobi bir xil serverda saqlangan yo‘l geometriyasidan foydalanadi. Faqat eski `approximate` e’lon ochilsa, brauzer uni Yandex orqali vaqtincha qayta quradi; bu natija bazaga yozilmaydi. `YANDEX_GEOCODER_API_KEY` faqat serverda, autentifikatsiyali manzil qidiruvi uchun; `VITE_YANDEX_MAPS_API_KEY` brauzer xaritasi va interaktiv preview uchun ishlatiladi. Kalitlarni tegishli provayder mahsuloti va muhitga mos cheklash kerak.
 
