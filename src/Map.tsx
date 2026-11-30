@@ -2,32 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import { LocateFixed, Minus, Plus, Layers, MapPin } from 'lucide-react';
 import { distance, listingRoutePoints, type Listing, type Point } from './domain';
 
-type YEntity={update?:(props:Record<string,unknown>)=>void};
-type YMapInstance={
- addChild:(entity:YEntity)=>YMapInstance;
- removeChild:(entity:YEntity)=>YMapInstance;
- update:(props:Record<string,unknown>)=>void;
- zoom:number;
- destroy?:()=>void;
-};
-export type YandexApi={
- ready:Promise<void>;
- YMap:new (...args:any[])=>YMapInstance;
- YMapDefaultSchemeLayer:new (...args:any[])=>YEntity;
- YMapDefaultFeaturesLayer:new (...args:any[])=>YEntity;
- YMapMarker:new (...args:any[])=>YEntity;
- YMapListener:new (...args:any[])=>YEntity;
- YMapFeature:new (...args:any[])=>YEntity;
- route?:(options:{points:Point[];type:'driving';bounds?:boolean})=>Promise<{toRoute:()=>{geometry:{coordinates:Point[]};properties?:{bounds?:[Point,Point];length?:number}}}[]>;
- getDefaultConfig?:()=>{setApikeys:(keys:{router:string})=>void};
-};
+import { loadYandexMaps, type YandexApi, type YEntity, type YMapInstance } from './yandex';
+export { loadYandexMaps, type YandexApi } from './yandex';
 
 type BorderGeometry={type:'Polygon';coordinates:Point[][]}|{type:'MultiPolygon';coordinates:Point[][][]};
 type BorderCollection={features?:{geometry?:BorderGeometry}[]};
 
-let yandexLoader:Promise<YandexApi>|null=null;
 let borderLoader:Promise<Point[][][]>|null=null;
-const yandexGlobal=()=> (window as typeof window&{ymaps3?:YandexApi}).ymaps3;
 
 function loadUzbekistanBorder(){
  if(borderLoader)return borderLoader;
@@ -42,19 +23,6 @@ function loadUzbekistanBorder(){
  return borderLoader;
 }
 
-export function loadYandexMaps(key:string){
- if(yandexGlobal())return yandexGlobal()!.ready.then(()=>{const api=yandexGlobal()!;api.getDefaultConfig?.().setApikeys({router:key});return api;});
- if(yandexLoader)return yandexLoader;
- yandexLoader=new Promise<YandexApi>((resolve,reject)=>{
-  const script=document.createElement('script');
-  script.src=`https://api-maps.yandex.ru/v3/?apikey=${encodeURIComponent(key)}&lang=ru_RU`;
-  script.async=true;
-  script.onload=async()=>{const api=yandexGlobal();if(!api){reject(new Error('Yandex Maps API yuklanmadi.'));return;}try{await api.ready;api.getDefaultConfig?.().setApikeys({router:key});resolve(api);}catch{reject(new Error('Yandex Maps API ishga tushmadi.'));}};
-  script.onerror=()=>reject(new Error('Yandex Maps API fayli yuklanmadi. API kaliti va domen cheklovini tekshiring.'));
-  document.head.appendChild(script);
- }).catch(error=>{yandexLoader=null;throw error;});
- return yandexLoader;
-}
 
 export function routeBounds(points:Point[]):[Point,Point]{
  const lng=points.map(p=>p[0]),lat=points.map(p=>p[1]);

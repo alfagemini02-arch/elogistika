@@ -4,9 +4,14 @@ import { cities, bodies, vehicles, payments, roles, profileSchema, listingSchema
 import CargoLots from './CargoLots';
 import RouteEditor, { type Stop } from './RouteEditor';
 import { api, saveAuth, telegram } from './client';
+import { bindTelegramBackButton } from './telegram';
 export function Modal({title,onClose,children,wide=false,dismissible=true}:{title:string;onClose:()=>void;children:ReactNode;wide?:boolean;dismissible?:boolean}){
  const ref=useRef<HTMLDialogElement>(null);
- useEffect(()=>{const dialog=ref.current;dialog?.showModal();const tg=telegram();if(dismissible){tg?.BackButton?.show();tg?.BackButton?.onClick(onClose);}return()=>{dialog?.close();if(dismissible)tg?.BackButton?.offClick(onClose);tg?.BackButton?.hide();};},[onClose,dismissible]);
+ useEffect(()=>{
+  const dialog=ref.current;dialog?.showModal();
+  const cleanupBack=bindTelegramBackButton(telegram(),onClose,dismissible);
+  return()=>{dialog?.close();cleanupBack();};
+ },[onClose,dismissible]);
  return <dialog ref={ref} className={`modal ${wide?'wide':''}`} onCancel={e=>{e.preventDefault();if(dismissible)onClose();}} onClick={e=>{if(dismissible&&e.target===e.currentTarget)onClose();}}><div className="modal-head"><h2>{title}</h2>{dismissible&&<button className="icon-button" onClick={onClose} aria-label="Yopish"><X size={21}/></button>}</div><div className="modal-body">{children}</div></dialog>;
 }
 export function Field({label,children,hint}:{label:string;children:ReactNode;hint?:string}){return <label className="field"><span>{label}</span>{children}{hint&&<small>{hint}</small>}</label>;}
