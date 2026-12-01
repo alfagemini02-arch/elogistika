@@ -22,7 +22,9 @@ Eski 001-008 migratsiyalar o'zgartirilmagan. 008 migratsiya yuk partiyalarini qo
 
 ## Marshrut va moslik
 
-Brauzer bekatlar va ularning orasidagi qo'shimcha yo'nalish nuqtalarini tartib bilan `LineString` ko'rinishida birlashtiradi. Masofa shu nuqtalar orasidagi geodezik masofalar yig'indisidan taxminiy hisoblanadi. Server e'lonni saqlashda ayni deterministik hisobni takrorlaydi. Alohida Router API kaliti yoki tashqi marshrut so'rovi yo'q. Chiziq avtomobil yo'liga avtomatik moslashmaydi; foydalanuvchi kerakli yo'l bo'ylab qo'shimcha nuqtalar qo'yadi.
+Yangi e’lon `route_geometry` bilan yuboriladi. Server 30 000 nuqta va 1,5 MB so‘rov chegarasi, koordinata hududi, boshlanish/tugash va bekatlar ketma-ketligiga 1 km yo‘lga ulanish chegarasi bilan tekshiradi, masofani o‘zi hisoblaydi. Provayder geometriyasi saqlanadi, bekatlar chizig‘iga almashtirilmaydi. Bu tekshiruv provayderning kriptografik tasdig‘i emas: maxsus mijoz soxta yo‘l shaklini yuborishi mumkin. To‘lov yoki xavfsizlik qarorlari uchun undan ishonchli dalil sifatida foydalanilmaydi. Eski `approximate` e’lon tanlanganda xarita yo‘lni qayta oladi; bazadagi eski yozuv avtomatik o‘zgartirilmaydi.
+
+`src/yandexRoute.ts` mavjud Maps JS kaliti bilan 2.1 SDK (`ns=elogistikaRoutes`, `coordorder=longlat`) orqali `route(..., {routingMode:'auto'})` chaqiradi. Barcha `getPaths()` geometriyalari tartib bilan birlashtiriladi; v3 xarita shu yo‘lni chizadi. To‘g‘ri chiziqqa fallback yo‘q. So‘rovlar 350 ms kechiktiriladi, bir xil so‘rovlar birlashtiriladi, 24 ta natija xotirada keshlanadi, eski javoblar UI tomonidan rad etiladi. Yuklash/hisoblash timeoutlari va qo‘lda qayta urinish bor.
 
 Xarita, PostGIS qidiruvi va sig‘im hisobi bir xil serverda saqlangan yo‘l geometriyasidan foydalanadi. Faqat eski `approximate` e’lon ochilsa, brauzer uni Yandex orqali vaqtincha qayta quradi; bu natija bazaga yozilmaydi. `YANDEX_GEOCODER_API_KEY` faqat serverda, autentifikatsiyali manzil qidiruvi uchun; `VITE_YANDEX_MAPS_API_KEY` brauzer xaritasi va interaktiv preview uchun ishlatiladi. Kalitlarni tegishli provayder mahsuloti va muhitga mos cheklash kerak.
 
@@ -30,7 +32,7 @@ Xarita, PostGIS qidiruvi va sig‘im hisobi bir xil serverda saqlangan yo‘l ge
 
 Dogruz qidiruvi sig‘im, to‘lov, kuzov, yuklash, harorat, 24 soatlik jo‘nash oralig‘i va GPS ortida qolgan nuqtani tekshiradi. SQL segment sig‘imini tekshirgandan keyin frontenddagi eng band segment bo‘sh joyi ikkinchi marta cheklov sifatida ishlatilmaydi. Eng yangi 200 nomzod ichidan 20 natija qaytadi. Qo‘shimcha masofa haqiqiy detour yoki ETA emas; nuqtalarning chiziqqacha masofasi asosidagi taxmin.
 
-Router `driving` rejimida. Yuk avtomobili gabariti, pullik yo‘l, chegaradan o‘tish, bojxona va yo‘l ruxsatlarini hisoblaydi degan kafolat yo‘q. Qaytish yuklari faqat nomzod; alohida transport reysi kerak.
+Maps JS `routingMode: 'auto'` rejimida. Yuk avtomobili gabariti, pullik yo‘l, chegaradan o‘tish, bojxona va yo‘l ruxsatlarini hisoblaydi degan kafolat yo‘q. Qaytish yuklari faqat nomzod; alohida transport reysi kerak.
 
 ## Tranzaksiya, sig‘im va vakolat
 

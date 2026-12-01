@@ -38,11 +38,19 @@ async function request(action,method='POST',body=listingBody,authorization='Bear
 }
 after(()=>{global.fetch=savedFetch;for(const key of ['DATABASE_URL','APP_URL']){if(savedEnv[key]===undefined)delete process.env[key];else process.env[key]=savedEnv[key]}});
 
-test('listing creation draws and stores a route without any Router API call',async()=>{
+test('listing creation stores the client road geometry without replacing it or calling a Router API',async()=>{
  let fetchCalls=0;global.fetch=async()=>{fetchCalls++;throw new Error('Router API must not be called')};queries.length=0;
- const result=await request('listings');
- assert.equal(result.status,201);assert.equal(result.body.item.route_kind,'approximate');assert.deepEqual(result.body.item.route,points);assert.ok(result.body.item.distance_km>0);assert.equal(fetchCalls,0);
+ const geometry=[points[0],[65.5,40.1],points[1],[66.5,40.2],points[2]];
+ const result=await request('listings','POST',{...listingBody,route_geometry:geometry,distance_km:1});
+ assert.equal(result.status,201);assert.equal(result.body.item.route_kind,'road');assert.deepEqual(result.body.item.route,geometry);assert.ok(result.body.item.distance_km>100);assert.equal(fetchCalls,0);
  assert.equal(queries.some(query=>query.includes('INSERT INTO listings')),true);
+});
+test('missing geometry or a road that misses an intermediate stop cannot be published',async()=>{
+ for(const body of [listingBody,{...listingBody,route_geometry:[points[0],points[2]]}]){
+  queries.length=0;
+  const result=await request('listings','POST',body);assert.equal(result.status,400);
+  assert.equal(queries.some(query=>query.includes('INSERT INTO listings')),false);
+ }
 });
 test('obsolete route-preview endpoint is unavailable and never calls an external provider',async()=>{
  let fetchCalls=0;global.fetch=async()=>{fetchCalls++;throw new Error('must not call')};

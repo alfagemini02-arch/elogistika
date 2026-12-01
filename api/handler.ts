@@ -4,7 +4,8 @@ import { promisify } from 'node:util';
 import { neon } from '@neondatabase/serverless';
 import { z } from 'zod';
 
-import { listingSchema, pointSchema, profileSchema, matchCargo, listingStops, listingRoutePoints, listingLots, drawnRoute, type Point, type User, type Listing } from '../src/domain.js';
+import { roadRoute } from '../src/roadRoute.js';
+import { listingSchema, pointSchema, profileSchema, matchCargo, listingStops, listingRoutePoints, listingLots, type Point, type User, type Listing } from '../src/domain.js';
 import { demoListings } from '../src/demo.js';
 type AdminActor={id:string;username:string;name:string;super_admin:boolean};
 const phoneSchema=z.string().trim().regex(/^\+998\d{9}$/,'Telefon +998901234567 shaklida bo‘lsin.');
@@ -55,7 +56,7 @@ async function adminActor(req:IncomingMessage,sql:DB){const raw=req.headers['x-a
 function adminAudit(sql:DB,admin:AdminActor,action:string,targetType:string,targetId?:string,details:Record<string,unknown>={}){return sql`INSERT INTO admin_audit(admin_id,action,target_type,target_id,details) VALUES(${admin.id},${action},${targetType},${targetId||null},${JSON.stringify(details)}::jsonb)`;}
 function safeEqualText(a:string,b:string){const ah=Buffer.from(digest(a),'hex'),bh=Buffer.from(digest(b),'hex');return timingSafeEqual(ah,bh);}
 async function limit(sql:DB,key:string,max=60,seconds=60){const rows=await sql`INSERT INTO rate_limits(key,hits,reset_at) VALUES(${key},1,now()+${seconds}*interval '1 second') ON CONFLICT(key) DO UPDATE SET hits=CASE WHEN rate_limits.reset_at<now() THEN 1 ELSE rate_limits.hits+1 END, reset_at=CASE WHEN rate_limits.reset_at<now() THEN now()+${seconds}*interval '1 second' ELSE rate_limits.reset_at END RETURNING hits`;if(rows[0].hits>max)fail(429,'Juda ko‘p urinish. Birozdan so‘ng qayta urinib ko‘ring.');}
-async function readBody(req:IncomingMessage & {body?:unknown}) {if(req.body!==undefined){const raw=typeof req.body==='string'?req.body:JSON.stringify(req.body);if(Buffer.byteLength(raw)>32768)fail(413,'So‘rov hajmi juda katta.');return typeof req.body==='string'?JSON.parse(raw):req.body;}let size=0;const parts:Buffer[]=[];for await(const chunk of req){const b=Buffer.from(chunk);size+=b.length;if(size>32768)fail(413,'So‘rov hajmi juda katta.');parts.push(b);}return JSON.parse(Buffer.concat(parts).toString()||'{}');}
+async function readBody(req:IncomingMessage & {body?:unknown},maxBytes=32768) {if(req.body!==undefined){const raw=typeof req.body==='string'?req.body:JSON.stringify(req.body);if(Buffer.byteLength(raw)>maxBytes)fail(413,'So‘rov hajmi juda katta.');return typeof req.body==='string'?JSON.parse(raw):req.body;}let size=0;const parts:Buffer[]=[];for await(const chunk of req){const b=Buffer.from(chunk);size+=b.length;if(size>maxBytes)fail(413,'So‘rov hajmi juda katta.');parts.push(b);}return JSON.parse(Buffer.concat(parts).toString()||'{}');}
 async function session(sql:DB,user:Record<string,unknown>){if(user.suspended)fail(403,'Hisob vaqtincha cheklangan.');const s=newSession();await sql`INSERT INTO sessions(token_hash,user_id) VALUES(${s.hash},${user.id})`;return {user:publicUser(user),token:s.token};}
 async function telegramCall<T=any>(method:string,payload:Record<string,unknown>){const token=process.env.TELEGRAM_BOT_TOKEN;if(!token)fail(503,'Telegram bot tokeni sozlanmagan.');const res=await fetch(`https://api.telegram.org/bot${token}/${method}`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload),signal:AbortSignal.timeout(7000)});const result=await res.json().catch(()=>({ok:false,description:`HTTP ${res.status}`}));if(!res.ok||!result.ok)throw new Error(`Telegram ${method}: ${result.description||res.statusText}`);return result.result as T;}
 const telegramSend=(chatId:number,text:string,markup?:unknown)=>telegramCall('sendMessage',{chat_id:chatId,text,reply_markup:markup});
@@ -263,11 +264,13 @@ export async function handler(req:IncomingMessage & {body?:unknown},res:ServerRe
    const rows=await sql`SELECT l.*,u.name owner_name,u.role owner_role,u.verified FROM listings l JOIN users u ON u.id=l.owner_id WHERE l.owner_id=${user.id} ORDER BY l.created_at DESC LIMIT 200`;return reply({items:rows.map(listing)});
   }
   if(action==='listings'&&method==='POST'){
-    if(!user.phone_verified||!user.onboarding_complete)fail(400,'Avval Telegram orqali telefonni tasdiqlab, profilingizni yakunlang.');const b=listingSchema.parse(await readBody(req));
+    if(!user.phone_verified||!user.onboarding_complete)fail(400,'Avval Telegram orqali telefonni tasdiqlab, profilingizni yakunlang.');const b=listingSchema.parse(await readBody(req,1_500_000));
    if(b.kind==='truck'&&user.role==='shipper'||b.kind==='cargo'&&user.role==='driver')fail(403,'Profil rolini moslang: yuk egasi yuk, haydovchi transport, dispetcher ikkalasini joylaydi.');
    const existing=await sql`SELECT * FROM listings WHERE id=${b.id}`;if(existing.length){if(existing[0].owner_id!==user.id)fail(409,'E’lon identifikatori band.');return reply({item:listing(existing[0])});}
    const when=new Date(b.departure).getTime();if(when<Date.now()-3600000||when>Date.now()+30*86400000)fail(400,'Jo‘nash vaqti hozirdan keyingi 30 kun ichida bo‘lsin.');
-    const r=drawnRoute(listingRoutePoints(b));const expiry=new Date(when+48*3600000).toISOString();
+    if(!b.route_geometry)fail(400,'Avtomobil marshrutini hisoblang va qayta yuboring.');
+    const r=(()=>{try{return roadRoute(b.route_geometry,listingRoutePoints(b));}catch(error){return fail(400,error instanceof Error?error.message:'Marshrut noto‘g‘ri.');}})();
+    const expiry=new Date(when+48*3600000).toISOString();
    const rows=await sql`INSERT INTO listings(id,owner_id,kind,title,origin,destination,pickup,dropoff,position,stops,route_guides,cargo_lots,route,route_kind,distance_km,weight,volume,length,free_weight,free_volume,free_length,body,vehicle,payment,payment_term,price,departure,expires_at,dogruz,urgent,description,plate,loading,temp_min,temp_max) VALUES(${b.id},${user.id},${b.kind},${b.title},${b.origin},${b.destination},${JSON.stringify(b.pickup)}::jsonb,${JSON.stringify(b.dropoff)}::jsonb,${JSON.stringify(b.pickup)}::jsonb,${JSON.stringify(b.stops||[{label:b.origin,point:b.pickup,note:''},{label:b.destination,point:b.dropoff,note:''}])}::jsonb,${JSON.stringify(b.route_guides||[])}::jsonb,${JSON.stringify(b.kind==='cargo'?listingLots(b):[])}::jsonb,${JSON.stringify(r.route)}::jsonb,${r.route_kind},${r.distance_km},${b.weight},${b.volume},${b.length},${b.weight},${b.volume},${b.length},${b.body},${b.vehicle},${b.payment},${b.payment_term},${b.price},${b.departure},${expiry},${b.dogruz},${b.urgent},${b.description},${b.plate},${b.loading},${b.temp_min},${b.temp_max}) ON CONFLICT(id) DO NOTHING RETURNING *`;
    if(!rows.length)fail(409,'E’lon allaqachon yozilgan. Ro‘yxatni yangilang.');return reply({item:listing(rows[0])},201);
   }

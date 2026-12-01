@@ -1,33 +1,25 @@
-# Xarita va e'lon yaratish auditi — 2026-11-30
+# Xarita va e’lon yaratish auditi — 2026-12-01
 
-## Tuzatilgan asosiy sabab
+## Asosiy sabablar va tuzatishlar
 
-E'lon yaratish oqimi Yandex Router API'ga majburiy bog'langan edi. Router kaliti mavjud bo'lmaganda marshrut preview va e'lonni saqlash to'xtardi. Bu loyiha talabiga mos emas edi.
+- `drawnRoute` faqat bekatlarni to‘g‘ri chiziq bilan ulagan. Endi `yandexRoute.ts` Maps JavaScript API 2.1 ichki `route` funksiyasidan avtomobil yo‘li geometriyasini oladi. Mavjud `VITE_YANDEX_MAPS_API_KEY` ishlatiladi; alohida Router kaliti yoki `route-preview` kerak emas.
+- Oq va ko‘k stroke qatlamlari o‘rniga bitta 6 px ko‘k stroke ishlatiladi — muharrirda ham, asosiy xaritada ham.
+- Marker uchun alohida koordinata wrapperi va markazga nisbatan `translate(-50%, -50%)` berildi. Tugma hover/rotation koordinata tayanchini siljitmaydi.
+- Manzil inputidagi `width:0` olib tashlandi. “Qayerdan / Qayerga” kartochkalari, to‘liq enli manzil, har bekat uchun shahar tanlash va xaritada ko‘rsatish tugmasi mavjud. Kichik ekranda tartiblash tugmalari alohida qatorga tushadi.
+- Server brauzer qaytargan yo‘l geometriyasini saqlaydi. Hajm, koordinata, boshlanish/tugash va oraliq bekatlar ketma-ketligi tekshiriladi; masofa serverda qayta hisoblanadi.
+- Hisoblash tugamaguncha keyingi bosqichga o‘tilmaydi. Eski koordinatalarga kelgan kechikkan javob rad etiladi. Xatoda to‘g‘ri chiziq chizilmaydi, qayta hisoblash mavjud.
+- Eski taxminiy e’lon asosiy xaritada tanlanganda yo‘l geometriyasi qayta hisoblanadi; bazadagi tarixiy yozuv o‘zgarmaydi.
 
-Endi yo'nalish:
+## Tekshiruv
 
-1. bekatlar va qo'shimcha yo'nalish nuqtalaridan tuziladi;
-2. Yandex xaritasida `LineString` sifatida darhol chiziladi;
-3. masofa koordinatalar oralig'idan taxminiy hisoblanadi;
-4. serverda xuddi shu usul bilan qayta hisoblanib e'lon bilan saqlanadi.
+36 ta avtomatik test o‘tdi: SDK koordinata tartibi va barcha yo‘l qismlarini olish, so‘rovlarni birlashtirish, xatodan keyin qayta urinish, eski javobni rad etish, geometriyani saqlash, bekatlar tekshiruvi, e’lon bosqichlari, takroriy yuborish, Telegram mosligi va Node ESM importlari.
 
-`YANDEX_ROUTER_API_KEY`, `route-preview` va tashqi Router so'rovi olib tashlandi. Faqat xaritani ko'rsatish uchun `VITE_YANDEX_MAPS_API_KEY` qoladi. Manzil matni bo'yicha qidiruv ishlatilsa `YANDEX_GEOCODER_API_KEY` kerak bo'ladi; xaritani bosib nuqta tanlash, shahar ro'yxati va GPS undan mustaqil ishlaydi.
+Mahalliy yordamchi TypeScript tekshiruvi frontend va server uchun xatosiz. Unda Neon/Dexie deklaratsiyalari vaqtinchalik; bu to‘liq `npm run build` o‘rnini bosmaydi. Jonli Yandex javobi va piksel bo‘yicha brauzer tekshiruvi bu muhitda bajarilmadi: brauzer boshqaruv ulanishi ishlamadi. Vercelga deploy qilinmadi.
 
-## E'lon kartochkasi va forma tuzatishlari
+## Cheklovlar va deploy
 
-- Eski asinxron marshrut javobining yangi nuqtalarga qo'llanish xavfi yo'qoldi.
-- Bekat o'chirilganda yuk partiyalari yo'qolmaydi; bog'lanmagan ortish/tushirish bekatini qayta tanlash so'raladi.
-- Draft faqat tanilgan va mos turdagi qiymatlarni tiklaydi.
-- Sana, sig'im, narx va to'lov maydonlari tegishli bosqichda tekshiriladi.
-- Takroriy saqlash bloklanadi.
-- Haydovchi uchun boshlang'ich transport sig'imi mos qiymatlardan boshlanadi.
-- Mobil ekranda xarita boshqaruvlari, tugmalar va sig'im maydonlari moslashtirilgan.
-- E'lon tafsilotida masofa va yo'nalish taxminiy ekani aniq ko'rsatiladi.
+Maps JS internet, amaldagi JavaScript API kaliti, uning kvotasi va domen ruxsatlariga bog‘liq. HTTP Router API kaliti talab qilinmaydi. Manzil matni qidiruvi uchun mavjud Geocoder sozlamasi qoladi. Marshrut yengil avtomobil yo‘li: yuk mashinasi gabariti va maxsus ruxsatlarini hisoblamaydi.
 
-## Muhim cheklov
+Server mijoz geometriyasining shaklini tekshiradi, provayder imzosini emas. U to‘lov yoki xavfsizlik qaroriga mustaqil dalil bo‘la olmaydi.
 
-API'siz chizilgan chiziq avtomobil yo'liga o'z-o'zidan yopishmaydi. Foydalanuvchi **Yo'lni o'zgartirish** rejimida mashina o'tishi kerak bo'lgan yo'l bo'ylab qo'shimcha nuqtalar qo'yadi. Masofa ham shu chiziq bo'yicha taxminiy hisoblanadi. Kelajakda yo'lga avtomatik moslash yoki yuk mashinasi gabaritlarini hisobga olish kerak bo'lsa, alohida routing xizmati yoki o'z routing serveri talab etiladi.
-
-## Deploy
-
-Neon migratsiyasi kerak emas. Kodni repositoryga yuborish va Vercel qayta deployi yetarli. Vercel'dagi eski `YANDEX_ROUTER_API_KEY` endi ishlatilmaydi va xohlansa o'chirilishi mumkin.
+Bu tuzatish uchun yangi Neon migratsiyasi kerak emas (mavjud schema va oldingi migratsiyalar qo‘llangan bo‘lishi kerak). Yangilangan kodni `GITHUB_YUKLASH.cmd` orqali yuborib, Vercel buildini tugatish va ochiq ilovani qayta ochish kerak.

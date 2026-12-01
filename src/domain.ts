@@ -64,6 +64,7 @@ export function listingLots(value:Pick<Listing,'cargo_lots'|'stops'|'title'|'wei
 export const listingSchema = z.object({
   stops:z.array(stopSchema).min(2).max(12).optional(),
   route_guides:z.array(routeGuideSchema).max(20).optional(),
+  route_geometry:z.array(pointSchema).min(2).max(30000).optional(),
   cargo_lots:z.array(cargoLotSchema).min(1).max(24).optional(),
   id: z.uuid(), kind: z.enum(['cargo','truck']), title: z.string().trim().min(3).max(120),
   origin: z.string().trim().min(2).max(100), destination: z.string().trim().min(2).max(100), pickup: pointSchema, dropoff: pointSchema,

@@ -18,8 +18,7 @@ export type YandexApi={
  YMapFeature:new (...args:any[])=>YEntity;
 };
 
-// All map consumers share initialization, including the ready/configuration step.
-// Map consumers share one JavaScript SDK instance. Route lines are drawn locally.
+// All map consumers share initialization of the v3 display SDK.
 let yandexLoader:Promise<YandexApi>|null=null;
 const yandexGlobal=()=> (window as typeof window&{ymaps3?:YandexApi}).ymaps3;
 
@@ -46,4 +45,15 @@ export function loadYandexMaps(key:string):Promise<YandexApi>{
   return api;
  }).catch(error=>{yandexLoader=null;throw error;});
  return yandexLoader;
+}
+
+// Anchor a separate wrapper so button hover/rotation cannot move the coordinate.
+export function markerContent(button:HTMLButtonElement):HTMLDivElement{
+ const anchor=document.createElement('div');
+ anchor.className='map-marker-anchor';
+ anchor.style.cssText='position:absolute;left:0;top:0;width:0;height:0;overflow:visible';
+ button.style.position='absolute';button.style.left='0';button.style.top='0';
+ button.style.margin='0';button.style.transform='translate(-50%, -50%)';
+ button.style.translate='none';button.style.rotate='none';
+ anchor.appendChild(button);return anchor;
 }

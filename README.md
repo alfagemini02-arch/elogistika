@@ -4,7 +4,7 @@ Yuk egalari, haydovchilar va dispetcherlar uchun xarita asosidagi veb-ilova va T
 
 **Kompyuterga hech narsa o‘rnatishingiz shart emas.** Quyidagi barcha bosqichlarni brauzerda bajarasiz. Vercel kutubxonalarni o‘z serverida o‘rnatadi va loyihani yig‘adi.
 
-**Tekshiruv holati (2026-11-30):** yuk partiyalari, bekatlar, API'siz yo'nalish chizish, e'lon formasi, Telegram mosligi va Vercel server modullari bo'yicha 30 ta avtomatik test o'tdi. `/api?action=config`, demo `listings` va e'lonni Router API'siz saqlash oqimlari tekshirildi. Mahalliy yordamchi TypeScript tekshiruvida xato aniqlanmadi; u Neon/Dexie uchun vaqtinchalik tur deklaratsiyalaridan foydalanadi. `registry.npmjs.org` DNS xatosi sababli to'liq o'rnatish va ishlab chiqarish buildi bajarilmadi. PostgreSQL/PostGIS sinovi ham hali bajarilmadi. `.github/workflows/verify.yml` ushbu tekshiruvlarni GitHub'da bajarishga tayyorlangan.
+**Tekshiruv holati (2026-12-01):** 36 ta avtomatik test o‘tdi: Maps JS orqali yo‘l geometriyasini olish, koordinata tartibi, eski javobni rad etish, xatodan keyin qayta hisoblash, e’lon oqimi va serverda geometriyani saqlash. Mahalliy yordamchi TypeScript tekshiruvida xato yo‘q; Neon/Dexie tur deklaratsiyalari vaqtinchalik. To‘liq `npm run build`, jonli Yandex/Telegram va PostgreSQL/PostGIS sinovi bu muhitda bajarilmadi. `.github/workflows/verify.yml` CI tekshiruvlarini bajaradi.
 
 ## 1. Papkada nima bor?
 
@@ -182,13 +182,13 @@ Telegram orqali birinchi marta ro‘yxatdan o‘tgan foydalanuvchi profilini yak
 ### Yandex xarita, marshrut va manzil
 
 1. Brauzer xaritasi uchun JavaScript API 3.0 kalitini `VITE_YANDEX_MAPS_API_KEY`ga kiriting. Kalitning HTTP Referer cheklovida production domenini belgilang.
-2. Yo'nalish chizig'i bekatlar va qo'shimcha yo'nalish nuqtalaridan brauzerning o'zida quriladi; alohida Router API kaliti talab qilinmaydi.
+2. Avtomobil yo‘li `ymaps.route` (Maps JavaScript API 2.1) orqali, mavjud `VITE_YANDEX_MAPS_API_KEY` bilan hisoblanadi. Natija v3 xaritada ko‘k chiziq bilan chiziladi. Alohida HTTP Router API kaliti talab qilinmaydi.
 3. Manzil qidiruvi uchun **HTTP Geocoder** kalitini serverdagi `YANDEX_GEOCODER_API_KEY`ga kiriting. Server kalitlariga brauzer uchun HTTP Referer cheklovini qo'ymang; provayderning server so'rovlariga mos cheklovlaridan foydalaning.
 4. O'zgaruvchilarni saqlab, Vercel'da qayta deploy qiling.
 
 E’lon shaklida avval bekat raqamini, so‘ng shaharni tanlang; xaritada aniq nuqtani belgilang yoki GPS tugmasidan foydalaning. Shahar tanlovi bekat koordinatasini ham yangilaydi. Darvoza va mo‘ljalni alohida yozish mumkin. 2–12 ta bekat tartib bilan saqlanadi. Bekat o‘chirilsa yoki tartibi o‘zgarsa, yuk partiyalarining ortish/tushirish bekatlarini tekshiring.
 
-Marshrut muharriri har ikki nuqta orasiga oraliq bekat qo'shish, bekatlarni tartiblash va xaritada aniq joyni tanlash imkonini beradi. **Yo'lni o'zgartirish** rejimida kerakli bekatlar oralig'ini tanlang va mashina o'tishi kerak bo'lgan yo'l ustiga qo'shimcha nuqta qo'ying. Bu yo'nalish nuqtasi bekat hisoblanmaydi; yuk ortish/tushirish va sig'imga ta'sir qilmaydi. Xarita tanlangan nuqtalarni ketma-ket ko'k chiziq bilan birlashtiradi va taxminiy masofani hisoblaydi. E'lon xuddi shu geometriya bilan saqlanadi. Buning uchun alohida Router API yoki marshrut kaliti kerak emas. Chiziq avtomobil yo'liga avtomatik yopishmaydi; foydalanuvchi kerakli yo'l bo'ylab qo'shimcha nuqtalar qo'yadi. Geocoder ishlamasa shahar, xarita va GPS tanlovi qoladi.
+Marshrut muharririda boshlanish, tugash, oraliq bekatlar va yo‘ldan o‘tish nuqtalari tanlanadi. **Yo‘lni o‘zgartirish** rejimidagi nuqtalar yuk bekati hisoblanmaydi. Maps JS avtomobil yo‘li geometriyasini qaytaradi; nuqta o‘zgarsa eski javob bekor hisoblanadi. Hisoblash muvaffaqiyatsiz bo‘lsa to‘g‘ri chiziq ko‘rsatilmaydi; qayta hisoblash mumkin. E’lon shu yo‘l geometriyasi bilan saqlanadi. Server koordinatalar, hajm, bekatlar tartibi va masofani tekshiradi. Bu yengil avtomobil marshruti; fura gabariti va boshqa yuk tashish cheklovlari avtomatik hisoblanmaydi. Geocoder ishlamasa shahar, xarita va GPS tanlovi qoladi.
 
 ### GPS kuzatuvi
 
@@ -267,7 +267,7 @@ Bu jadval kod holatini bildiradi, testdan o‘tganlikni emas.
 | Imkoniyat | Holat |
 | --- | --- |
 | Yandex xarita, markerlar, davlat chegaralari va O‘zbekiston ajratilishi | Yozilgan |
-| Xaritadagi yo'nalish | Bekatlar va qo'shimcha nuqtalar bo'yicha API'siz chiziladi; masofa taxminiy |
+| Xaritadagi yo‘nalish | Maps JS ichki avtomobil marshruti; mavjud xarita kaliti ishlatiladi |
 | Mobil pastki panel, kompyuter paneli, tungi rejim | Yozilgan |
 | Qidiruv, tezkor/kengaytirilgan filtr, saqlangan e’lonlar | Yozilgan |
 | Telefon/parol, Telegram bot kodi va Mini App avtomatik kirishi | Yozilgan; haqiqiy botda sinalmagan |

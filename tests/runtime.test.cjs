@@ -11,7 +11,7 @@ const project=path.resolve(__dirname,'..');
 
 function compiledRuntime(){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'elogistika-runtime-'));
- const files=['api/handler.ts','src/domain.ts','src/demo.ts','src/telegram.ts'];
+ const files=['api/handler.ts','src/domain.ts','src/roadRoute.ts','src/demo.ts','src/telegram.ts'];
  fs.writeFileSync(path.join(root,'package.json'),'{"type":"module"}');
  for(const relative of files){
   const source=fs.readFileSync(path.join(project,relative),'utf8');
@@ -30,7 +30,7 @@ function compiledRuntime(){
 test('emitted API local imports resolve without TypeScript files or extension guessing',()=>{
  const runtime=compiledRuntime();
  try{
-  for(const relative of ['api/handler.js','src/demo.js','src/domain.js']){
+  for(const relative of ['api/handler.js','src/demo.js','src/domain.js','src/roadRoute.js']){
    const filename=path.join(runtime.root,relative);
    const source=ts.createSourceFile(filename,fs.readFileSync(filename,'utf8'),ts.ScriptTarget.ES2022,true,ts.ScriptKind.JS);
    for(const statement of source.statements){

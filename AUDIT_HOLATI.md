@@ -9,7 +9,7 @@ Sana: 2026-11-30. Ish mavjud loyiha papkasida davom ettirildi. GitHub/Vercel/Neo
 - `008_cargo_lots_and_booking_integrity.sql`: segment sig‘imi, eski e’lonlarni moslash, eski buyurtma sig‘imini saqlash, qayta hisoblash, yagona satr qulf tartibi.
 - Qarshi tomon qabul qilishi, vaqt/marshrut/telefon/jihoz tekshiruvi, yetkazish va bekor qilish cheklovlari saqlandi.
 - Admin yopishi va bekor qilishi audit yozuvi bilan bir tranzaksiyaga o‘tkazildi.
-- Yo'nalish bekatlar va qo'shimcha nuqtalardan xaritaning o'zida chiziladi; alohida Router API talab qilinmaydi. HTTP Geocoder faqat manzil qidiruvi uchun qoladi.
+- Yo‘l geometriyasi Maps JS 2.1 ichki marshrut funksiyasidan olinadi va v3 xaritada chiziladi; alohida Router kaliti kerak emas. HTTP Geocoder faqat manzil qidiruvi uchun qoladi.
 - Shahar tanlovi bekat koordinatasini yangilaydi. GPS kechikkan javobi boshqa bekatni o‘zgartirmaydi. Eski marshrut javobi yangi bekatlar ustiga yozilmaydi.
 - Yuk partiyalari shakli, bekatlar/mo‘ljallar/partiyalar tafsiloti, mobil va tungi ranglar moslandi.
 - Haqiqiy feed uchun takroriy frontend filtri olib tashlandi. Qo‘shimcha yuklangan natijalar keyingi yangilanishda saqlanadi; limit 1000, filtr bo‘yicha kesh ajratilgan.
@@ -17,7 +17,7 @@ Sana: 2026-11-30. Ish mavjud loyiha papkasida davom ettirildi. GitHub/Vercel/Neo
 - Vercel logidagi `ERR_MODULE_NOT_FOUND: /var/task/src/domain.ts` xatosi tuzatildi: serverning barcha mahalliy runtime importlari `.js` manzillariga o‘tkazildi va alohida NodeNext tekshiruvi qo‘shildi.
 - Bosh sahifa xarita holatida ochiladi. Telegram profilini yakunlagan foydalanuvchi ham avtomatik ravishda profil sahifasiga o‘tkazilmaydi.
 - Telegram 6.0 da qo‘llanmaydigan vertikal swipe chaqiruvi olib tashlandi; u faqat Mini App 7.7+ bo‘lsa ishlaydi.
-- To‘g‘ri chiziqli marshrut fallbacki yangi e’lonlarda taqiqlandi. Marshrut muharriri Yandex `driving` yo‘lini avtomatik ko‘rsatadi, har ikki nuqta orasiga oraliq bekat qo‘shadi; server yo‘l marshrutini ololmasa e’lon saqlanmaydi.
+- Yangi e’lon haqiqiy yo‘l geometriyasisiz saqlanmaydi. Yo‘l hisoblanmasa foydalanuvchi qayta urina oladi; soxta to‘g‘ri chiziq ko‘rsatilmaydi.
 - Noto'g'ri avtomatik yo'lni tuzatish uchun bekatdan alohida yo'nalish nuqtalari qo'shildi. Foydalanuvchi bekatlar oralig'ini tanlaydi va kerakli yo'l ustiga bosadi; nuqta xaritada ko'chiriladi yoki o'chiriladi, lekin yuk ortish/tushirish hamda sig'im hisobiga kirmaydi. `009_route_guides.sql` ularni saqlaydi.
 
 ## Bajarilgan tekshiruv
@@ -46,4 +46,4 @@ To‘liq `npm run build`, brauzerda ishlash, PostgreSQL/PostGIS migratsiya va tr
 
 ## Cheklovlar
 
-Partiyalar bir transportga bitta booking sifatida beriladi; alohida tashuvchilarga bo'lib berish yoki partiya bo'yicha qisman yetkazish holati yo'q. Yo'nalish xaritada qo'lda belgilangan nuqtalar bo'yicha chiziladi va avtomobil yo'liga avtomatik yopishmaydi. O'zini kesuvchi yoki yopiq qaytish yo'llari uchun segment proyeksiyasi alohida rivojlantirilishi kerak. Production deploy bu vazifada amalga oshirilmadi.
+Partiyalar bir transportga bitta booking sifatida beriladi; alohida tashuvchilarga bo'lib berish yoki partiya bo'yicha qisman yetkazish holati yo'q. Yo‘nalish Maps JS avtomobil yo‘llari bo‘yicha hisoblanadi. Fura gabariti, yo‘l ruxsatlari va bojxona cheklovlari hisoblanmaydi. O'zini kesuvchi yoki yopiq qaytish yo'llari uchun segment proyeksiyasi alohida rivojlantirilishi kerak. Production deploy bu vazifada amalga oshirilmadi.

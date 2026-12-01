@@ -26,7 +26,7 @@
 .route-details ol{padding-left:24px;display:grid;gap:10px}
 .route-details p{margin:4px 0;overflow-wrap:anywhere}
 .lot-detail{background:var(--soft);padding:12px;margin-bottom:8px;border-radius:10px}
-.route-stop input{flex:1;width:0}
+.route-stop input{width:100%;min-width:0}
 .route-stop button:focus-visible,.route-stop-marker:focus-visible{outline:3px solid var(--green);outline-offset:2px}
 .route-editor .form-error{overflow-wrap:anywhere}
 @media(max-width:759px){
@@ -95,4 +95,32 @@
  .listing-form .form-grid.three{grid-template-columns:1fr}
  .listing-form .form-actions button{min-height:44px}
  .listing-form .route-stop-copy{min-width:0}
+}
+
+/* Address cards: the name always owns the available width, even on a small phone. */
+.route-stop-list{gap:0}
+.route-stop{display:grid;grid-template-columns:40px minmax(0,1fr) auto;gap:12px;padding:14px;border-radius:16px;align-items:start}
+.route-stop.active{border-color:#0967d8;background:var(--surface);box-shadow:0 0 0 2px #0967d815}
+.route-stop-number{margin-top:21px;background:#0967d8}
+.route-stop.active .route-stop-number{background:#f58220}
+.route-stop-copy{gap:8px}
+.route-stop-caption{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;font-weight:750;color:var(--text)}
+.route-stop-caption span{font-size:10px;font-weight:500;color:var(--muted)}
+.route-stop-copy input{display:block;width:100%;min-height:44px;flex:none;font-size:15px;font-weight:650;padding:10px 12px;background:var(--soft);border:1px solid var(--border);border-radius:10px}
+.route-stop-tools{display:flex;gap:8px;align-items:center;min-width:0}
+.route-stop-tools select{flex:1;min-width:0;width:0;min-height:40px;font-size:12px;padding:8px;background:var(--surface)}
+.route-stop-tools button{display:flex;align-items:center;justify-content:center;gap:5px;min-height:40px;padding:6px 9px;font-size:12px;white-space:nowrap;color:#0967d8;background:#0967d80d;border-radius:8px}
+.route-stop-actions{flex-direction:column;margin-top:19px;gap:4px}
+.route-stop-actions button{min-height:36px!important;width:36px;min-width:36px!important}
+.route-insert{align-self:flex-start;margin:7px 0 7px 16px;min-height:40px}
+.route-stop-marker,.route-guide-marker{box-sizing:border-box;display:grid;place-items:center;min-width:40px!important;width:40px!important;min-height:40px!important;height:40px!important;padding:0!important;line-height:1;pointer-events:auto;font-size:16px;font-weight:750}
+.route-guide-marker{min-width:26px!important;width:26px!important;min-height:26px!important;height:26px!important;border-radius:50%;font-size:18px}
+.map-marker-anchor .yandex-marker{border-radius:50%;transition:box-shadow .16s;background-clip:padding-box}
+.map-marker-anchor .yandex-marker:hover,.map-marker-anchor .yandex-marker.active{box-shadow:0 0 0 5px #0967d830,0 4px 14px #103b7255}
+@media(max-width:420px){
+ .route-stop{grid-template-columns:32px minmax(0,1fr);gap:9px;padding:11px}
+ .route-stop-number{width:32px;min-width:32px!important;height:32px;min-height:32px!important;margin-top:25px}
+ .route-stop-actions{grid-column:2;flex-direction:row;margin:0;justify-content:flex-end}
+ .route-stop-caption span{font-size:9px}
+ .route-stop-tools{gap:5px}
 }

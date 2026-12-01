@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { LocateFixed, Minus, Plus, Layers, MapPin } from 'lucide-react';
 import { type Listing, type Point } from './domain';
 
-import { loadYandexMaps, type YandexApi, type YEntity, type YMapInstance } from './yandex';
+import { loadYandexMaps, markerContent, type YandexApi, type YEntity, type YMapInstance } from './yandex';
+import { buildRoadRoute } from './yandexRoute';
+import { listingRoutePoints } from './domain';
 export { loadYandexMaps, type YandexApi } from './yandex';
 
 type BorderGeometry={type:'Polygon';coordinates:Point[][]}|{type:'MultiPolygon';coordinates:Point[][][]};
@@ -63,7 +65,7 @@ export default function LogisticsMap({items,selected,onSelect,dark}:{items:Listi
    button.setAttribute('aria-label',`${item.kind==='truck'?'Mashina':'Yuk'}: ${item.origin} — ${item.destination}`);
    button.title=`${item.origin} → ${item.destination}\n${item.title}`;button.textContent=item.kind==='truck'?'🚚':'◆';
    button.addEventListener('click',event=>{event.stopPropagation();latest.current.onSelect(item);});
-   const marker=new ymaps.YMapMarker({coordinates:position,zIndex:selected?.id===item.id?2200:1800,hideOutsideViewport:true},button);
+   const marker=new ymaps.YMapMarker({coordinates:position,zIndex:selected?.id===item.id?2200:1800,hideOutsideViewport:true},markerContent(button));
    instance.addChild(marker);markers.current.push(marker);
   }
  },[items,selected?.id,ready]);
@@ -74,8 +76,10 @@ export default function LogisticsMap({items,selected,onSelect,dark}:{items:Listi
   if(route.current){instance.removeChild(route.current);route.current=null;}
   if(!selected||selected.route.length<2)return;
   let active=true;
-  const draw=(points:Point[])=>{if(!active)return;const feature=new ymaps.YMapFeature({id:'selected-route',geometry:{type:'LineString',coordinates:points},style:{stroke:[{color:'rgba(255,255,255,.92)',width:10},{color:'#087f51',width:5}],simplificationRate:0}});route.current=feature;instance.addChild(feature);instance.update({location:{bounds:routeBounds(points),duration:600,easing:'ease-in-out'}});};
-  draw(selected.route);
+  const draw=(points:Point[])=>{if(!active)return;const feature=new ymaps.YMapFeature({id:'selected-route',geometry:{type:'LineString',coordinates:points},style:{stroke:[{color:'#0967d8',width:6}],simplificationRate:0}});route.current=feature;instance.addChild(feature);instance.update({location:{bounds:routeBounds(points),duration:600,easing:'ease-in-out'}});};
+  setMessage('');
+  if(selected.route_kind==='road')draw(selected.route);
+  else buildRoadRoute(String(import.meta.env.VITE_YANDEX_MAPS_API_KEY||'').trim(),listingRoutePoints(selected)).then(result=>draw(result.route)).catch(error=>{if(active)setMessage(error.message);});
   return()=>{active=false;};
  },[selected?.id,selected?.route,selected?.route_kind,ready]);
 
