@@ -23,6 +23,7 @@ test('road validation preserves bends, recomputes length, rejects wrong coordina
  assert.throws(()=>roadRoute(points,[[60,40],waypoints[1]]));
  assert.throws(()=>roadRoute(points,[waypoints[0],[68,40],waypoints[1]]));
  assert.throws(()=>roadRoute([[60,40],[61,40],[62,40],[63,40]],[[60,40],[62,40],[61,40],[63,40]]));
+ assert.deepEqual(roadRoute([[60,40],[62,40]],[[60,40],[61,40],[62,40]]).route,[[60,40],[62,40]]);
 });
 
 test('built-in Maps routing uses the JS key, longitude-first coordinates, joins all paths and deduplicates concurrent requests',async()=>{

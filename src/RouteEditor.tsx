@@ -1,13 +1,13 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Check, LocateFixed, MapPin, Plus, Route, Search, Trash2, Waypoints, Minus, Maximize2 } from 'lucide-react';
 import { api } from './client';
-import { routeBounds } from './Map';
+import { routeBounds } from './yandex';
 import { loadYandexMaps, markerContent, type YandexApi } from './yandex';
 import { routeKey } from './listingDraft';
 import { cities, distance, pointSchema, routePointsFromStops, type Point, type RouteGuide, type Stop } from './domain';
 export type { Stop } from './domain';
 
-import { buildRoadRoute } from './yandexRoute';
+import { buildRoadRoute, roadWaypoints } from './yandexRoute';
 import { type RoadRoute } from './roadRoute';
 type RoutePreview=RoadRoute;
 type EditMode='stops'|'guides';
@@ -58,7 +58,7 @@ export default function RouteEditor({stops,onChange,guides,onGuidesChange,demo=f
  function insertAfter(index:number){
   if(stops.length>=12)return;
   const before=stops[index],after=stops[index+1];if(!before||!after)return;
-  const point:Point=[(before.point[0]+after.point[0])/2,(before.point[1]+after.point[1])/2];
+  const point=before.point;
   onChange([...stops.slice(0,index+1),{label:'Oraliq bekat',point,note:''},...stops.slice(index+1)]);
   setMode('stops');setEditingGuide(null);setActive(index+1);map.current?.update({location:{center:point,zoom:10,duration:350}});
  }
@@ -87,8 +87,12 @@ export default function RouteEditor({stops,onChange,guides,onGuidesChange,demo=f
   let alive=true;
   setPreview(null);setRouting(true);setError('');readyCallback.current?.(null);
   const points=routePointsFromStops(stops,guides);
+  if(points.slice(1).some((point,i)=>distance(points[i],point)<.05)){
+   setRouting(false);setError('Yangi bekatni xaritadan yoki shahar ro‘yxatidan tanlang.');
+   return;
+  }
   const timer=setTimeout(()=>{
-   buildRoadRoute(String(import.meta.env.VITE_YANDEX_MAPS_API_KEY||'').trim(),points).then(result=>{
+   buildRoadRoute(String(import.meta.env.VITE_YANDEX_MAPS_API_KEY||'').trim(),guides.length?roadWaypoints(stops,guides):points).then(result=>{
     if(!alive||currentKey.current!==pointKey)return;
     setPreview(result);readyCallback.current?.(pointKey,result);
    }).catch(e=>{if(alive&&currentKey.current===pointKey)setError(e instanceof Error?e.message:'Marshrut topilmadi. Qayta urinib ko‘ring.');})

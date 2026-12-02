@@ -1,9 +1,18 @@
 import { type Point } from './domain';
 import { roadRoute, type RoadRoute } from './roadRoute';
+import type { RouteGuide, Stop } from './domain';
+
+type RoutePoint=Point|{type:'wayPoint'|'viaPoint';point:Point};
+export function roadWaypoints(stops:Stop[],guides:RouteGuide[]):RoutePoint[]{
+ return stops.flatMap((stop,segment):RoutePoint[]=>[
+  {type:'wayPoint',point:stop.point},
+  ...guides.filter(guide=>guide.segment===segment).map(guide=>({type:'viaPoint' as const,point:guide.point}))
+ ]);
+}
 
 type Path={geometry:{getCoordinates:()=>Point[]}};
 type RouteResult={getPaths:()=>{each:(visit:(path:Path)=>void)=>void}};
-type RouteSdk={ready:(done:()=>void,failed?:(error:unknown)=>void)=>void;route:(points:Point[],options:Record<string,unknown>)=>PromiseLike<RouteResult>};
+type RouteSdk={ready:(done:()=>void,failed?:(error:unknown)=>void)=>void;route:(points:RoutePoint[],options:Record<string,unknown>)=>PromiseLike<RouteResult>};
 let loader:Promise<RouteSdk>|null=null;
 const cache=new Map<string,Promise<RoadRoute>>();
 const sdkGlobal=()=> (window as typeof window&{elogistikaRoutes?:RouteSdk}).elogistikaRoutes;
@@ -27,17 +36,17 @@ export function loadRoadSdk(key:string):Promise<RouteSdk>{
   script.src=`https://api-maps.yandex.ru/2.1/?apikey=${encodeURIComponent(key)}&lang=ru_RU&coordorder=longlat&ns=elogistikaRoutes&load=route`;
   script.onload=ready;script.onerror=()=>reject(new Error('Marshrut moduli yuklanmadi. Internet ulanishini tekshiring.'));
   document.head.appendChild(script);
- }),20000,'Marshrut moduli javob bermadi. Qayta urinib ko‘ring.').catch(error=>{script?.remove();loader=null;throw error;});
+ }),12000,'Marshrut moduli javob bermadi. Qayta urinib ko‘ring.').catch(error=>{script?.remove();loader=null;throw error;});
  return loader;
 }
 
-export function buildRoadRoute(key:string,points:Point[]):Promise<RoadRoute>{
+export function buildRoadRoute(key:string,points:RoutePoint[]):Promise<RoadRoute>{
  if(!key)return Promise.reject(new Error('Xarita kaliti sozlanmagan.'));
  const id=key+JSON.stringify(points);
  const existing=cache.get(id);if(existing)return existing;
  const pending=(async()=>{
   const sdk=await loadRoadSdk(key);
-  const result=await timeout(sdk.route(points,{routingMode:'auto',multiRoute:false,searchCoordOrder:'longlat',reverseGeocoding:false}),25000,'Marshrut javobi kechikdi. Qayta hisoblashni bosing.');
+  const result=await timeout(sdk.route(points,{routingMode:'auto',multiRoute:false,searchCoordOrder:'longlat',reverseGeocoding:false}),15000,'Marshrut javobi kechikdi. Qayta hisoblashni bosing.');
   const geometry:Point[]=[];
   result.getPaths().each(path=>{
    for(const coordinate of path.geometry.getCoordinates()){
@@ -46,7 +55,7 @@ export function buildRoadRoute(key:string,points:Point[]):Promise<RoadRoute>{
     if(!last||last[0]!==point[0]||last[1]!==point[1])geometry.push(point);
    }
   });
-  return roadRoute(geometry,points);
+  return roadRoute(geometry,points.map(point=>Array.isArray(point)?point:point.point));
  })().catch(error=>{cache.delete(id);throw error instanceof Error?error:new Error('Avtomobil marshruti topilmadi. Nuqtalarni yo‘lga yaqinroq belgilang va qayta hisoblang.');});
  cache.set(id,pending);
  if(cache.size>24)cache.delete(cache.keys().next().value!);

@@ -15,7 +15,7 @@ const adminUsernameSchema=z.string().trim().toLowerCase().regex(/^[a-z0-9._-]{3,
 const nameSchema=z.string().trim().min(2).max(80);
 const verificationCodeSchema=z.string().regex(/^\d{6}$/);
 const loginSchema=z.string().trim().min(3).max(40);
-const testLoginEnabled=()=>process.env.ENABLE_TEST_LOGIN==='true';
+const testLoginEnabled=()=>process.env.VERCEL_ENV==='preview'&&process.env.ENABLE_TEST_LOGIN==='true';
 const TEST_LOGIN='user',TEST_PASSWORD='1111',TEST_PHONE='+998000000001';
 const scrypt=promisify(scryptCallback);
 const digest=(value:string)=>createHash('sha256').update(value).digest('hex');
@@ -28,28 +28,6 @@ class HttpError extends Error { constructor(public status:number,message:string)
 const fail=(status:number,message:string):never=>{throw new HttpError(status,message);};
 const database=()=>process.env.DATABASE_URL?neon(process.env.DATABASE_URL):fail(503,'Neon bazasi hali ulanmagan. README bo‘yicha DATABASE_URL ni sozlang.');
 type DB=ReturnType<typeof database>;
-let authSchemaReady:Promise<void>|null=null;
-async function ensureAuthSchema(sql:DB){
- if(authSchemaReady)return authSchemaReady;
- authSchemaReady=(async()=>{
-  await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS phone_verified_at timestamptz`;
-  await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS onboarding_complete boolean NOT NULL DEFAULT false`;
-  await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS telegram_username text`;
-  await sql`CREATE TABLE IF NOT EXISTS phone_verifications (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),phone text NOT NULL,name text NOT NULL,password_hash text NOT NULL,link_token_hash text NOT NULL UNIQUE,code_hash text,telegram_id bigint,chat_id bigint,attempts integer NOT NULL DEFAULT 0,expires_at timestamptz NOT NULL DEFAULT now()+interval '15 minutes',code_expires_at timestamptz,used_at timestamptz,created_at timestamptz NOT NULL DEFAULT now())`;
-  await sql`CREATE INDEX IF NOT EXISTS phone_verifications_phone ON phone_verifications(phone,created_at DESC)`;
-  await sql`CREATE INDEX IF NOT EXISTS phone_verifications_expiry ON phone_verifications(expires_at) WHERE used_at IS NULL`;
-  await sql`CREATE TABLE IF NOT EXISTS telegram_states (telegram_id bigint PRIMARY KEY,chat_id bigint NOT NULL,step text NOT NULL CHECK(step IN ('need_phone','need_name','need_role','verify_contact')),challenge_id uuid REFERENCES phone_verifications(id) ON DELETE SET NULL,updated_at timestamptz NOT NULL DEFAULT now())`;
-  await sql`CREATE TABLE IF NOT EXISTS telegram_updates (update_id bigint PRIMARY KEY,processed_at timestamptz NOT NULL DEFAULT now())`;
-  await sql`CREATE TABLE IF NOT EXISTS password_resets (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,code_hash text NOT NULL,attempts integer NOT NULL DEFAULT 0,expires_at timestamptz NOT NULL DEFAULT now()+interval '10 minutes',used_at timestamptz,created_at timestamptz NOT NULL DEFAULT now())`;
-  await sql`CREATE INDEX IF NOT EXISTS password_resets_user ON password_resets(user_id,created_at DESC)`;
-  await sql`CREATE TABLE IF NOT EXISTS admin_accounts (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),username text NOT NULL UNIQUE,name text NOT NULL,password_hash text NOT NULL,super_admin boolean NOT NULL DEFAULT false,disabled boolean NOT NULL DEFAULT false,last_login_at timestamptz,created_at timestamptz NOT NULL DEFAULT now(),updated_at timestamptz NOT NULL DEFAULT now())`;
-  await sql`CREATE TABLE IF NOT EXISTS admin_sessions (token_hash text PRIMARY KEY,admin_id uuid NOT NULL REFERENCES admin_accounts(id) ON DELETE CASCADE,expires_at timestamptz NOT NULL DEFAULT now()+interval '12 hours',created_at timestamptz NOT NULL DEFAULT now())`;
-  await sql`CREATE INDEX IF NOT EXISTS admin_sessions_admin ON admin_sessions(admin_id)`;
-  await sql`CREATE TABLE IF NOT EXISTS admin_audit (id bigserial PRIMARY KEY,admin_id uuid REFERENCES admin_accounts(id) ON DELETE SET NULL,action text NOT NULL,target_type text NOT NULL,target_id text,details jsonb NOT NULL DEFAULT '{}'::jsonb,created_at timestamptz NOT NULL DEFAULT now())`;
-  await sql`CREATE INDEX IF NOT EXISTS admin_audit_created ON admin_audit(created_at DESC)`;
- })().catch(error=>{authSchemaReady=null;throw error;});
- return authSchemaReady;
-}
 const uid=(v:unknown)=>z.uuid().parse(v);
 const numberFields=['weight','volume','length','free_weight','free_volume','free_length','price','distance_km','rating'];
 function listing(row:Record<string,unknown>):Listing {const copy={...row}; delete copy.pickup_geom;delete copy.dropoff_geom;delete copy.route_geom;for(const key of numberFields)if(copy[key]!=null)copy[key]=Number(copy[key]);return copy as unknown as Listing;}
@@ -119,7 +97,18 @@ async function webhook(req:IncomingMessage,sql:DB,body:any){
    await sql`INSERT INTO telegram_states(telegram_id,chat_id,step) VALUES(${tgId},${chatId},'need_name') ON CONFLICT(telegram_id) DO UPDATE SET chat_id=EXCLUDED.chat_id,step='need_name',challenge_id=NULL,updated_at=now()`;await telegramSend(chatId,'✅ Telefon tasdiqlandi. Endi ism va familiyangizni bitta xabarda yozing. Masalan: Jasurbek Aliyev',removeKeyboard);return {ok:true};
   }
    if(state?.step==='need_name'&&text&&!text.startsWith('/')){if(text.length<2||text.length>80){await telegramSend(chatId,'Ism va familiya 2–80 belgidan iborat bo‘lsin. Qayta yozing.');return {ok:true};}const rows=await sql`UPDATE users SET name=${text} WHERE telegram_id=${tgId} AND phone_verified_at IS NOT NULL RETURNING *`;if(!rows.length){await telegramSend(chatId,'Avval telefon raqamingizni tasdiqlang.',contactKeyboard);return {ok:true};}await sql`UPDATE telegram_states SET step='need_role',updated_at=now() WHERE telegram_id=${tgId}`;await telegramSend(chatId,'Oxirgi qadam: E-Logistika’dan qaysi rolda foydalanasiz?',roleKeyboard);return {ok:true};}
-  if(m.location&&m.location.live_period){const p=pointSchema.safeParse([m.location.longitude,m.location.latitude]);if(p.success){const at=new Date((m.edit_date||m.date)*1000).toISOString();const rows=await sql`UPDATE listings l SET position=${JSON.stringify(p.data)}::jsonb,gps_at=${at},updated_at=now() FROM users u WHERE u.telegram_id=${tgId} AND NOT u.suspended AND l.id=u.tracking_trip AND l.owner_id=u.id AND l.kind='truck' AND l.status='active' AND l.expires_at>now() AND (l.gps_at IS NULL OR l.gps_at<${at}::timestamptz) RETURNING l.id`;if(rows.length)await telegramSend(chatId,'📍 Jonli joylashuv qabul qilindi va faol reysga ulandi.');}return {ok:true};}
+  if(m.location&&m.location.live_period){
+   const p=pointSchema.safeParse([m.location.longitude,m.location.latitude]),timestamp=Number(m.edit_date||m.date)*1000;
+   if(p.success&&Number.isFinite(timestamp)&&timestamp>=Date.now()-6*3600000&&timestamp<=Date.now()+30000){
+    const at=new Date(timestamp).toISOString();
+    const rows=await sql`UPDATE listings l SET position=${JSON.stringify(p.data)}::jsonb,gps_at=${at},updated_at=now()
+     FROM users u WHERE u.telegram_id=${tgId} AND NOT u.suspended AND l.id=u.tracking_trip AND l.owner_id=u.id
+      AND l.kind='truck' AND l.status='active' AND l.expires_at>now() AND (l.gps_at IS NULL OR l.gps_at<${at}::timestamptz)
+     RETURNING l.id`;
+    if(body.message&&rows.length)await telegramSend(chatId,'📍 Jonli joylashuv faol reysga ulandi.');
+   }
+   return {ok:true};
+  }
   if(['/app','/profile','/listings','/help'].includes(text)||['🚀 Ilovani ochish','👤 Profilim','📦 E’lonlarim','❓ Yordam'].includes(text)){const action=text.includes('profile')||text.includes('Profil')?'profile':text.includes('listing')||text.includes('E’lon')?'listings':text.includes('help')||text.includes('Yordam')?'help':'app';await sendBotAction(sql,chatId,tgId,action);return {ok:true};}
   await telegramSend(chatId,'Buyruq tushunilmadi. Bosh menyudan foydalaning yoki /help yuboring.',botMenuMarkup());return {ok:true};
  }catch(e){await sql`DELETE FROM telegram_updates WHERE update_id=${updateId}`;throw e;}
@@ -128,14 +117,27 @@ async function webhook(req:IncomingMessage,sql:DB,body:any){
 export async function handler(req:IncomingMessage & {body?:unknown},res:ServerResponse){
  res.setHeader('Content-Type','application/json; charset=utf-8');res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');
  const url=new URL(req.url||'/', 'http://localhost');const action=url.searchParams.get('action')||'config';const method=req.method||'GET';
- const reply=(data:unknown,status=200)=>{res.statusCode=status;res.end(JSON.stringify(data));};
+ const started=performance.now();
+ const reply=(data:unknown,status=200)=>{
+  const body=JSON.stringify(data),duration=Math.round(performance.now()-started);
+  res.statusCode=status;res.setHeader('Server-Timing','app;dur='+duration);
+  if(duration>1500||status>=500)console.warn('API request',{action,status,durationMs:duration,bytes:Buffer.byteLength(body)});
+  res.end(body);
+ };
  try {
   if(!['GET','POST','PATCH','DELETE'].includes(method))fail(405,'Usul qo‘llanmaydi.');
-   if(action==='config'&&method==='GET'){let botReady=false,botError='';if(process.env.TELEGRAM_BOT_TOKEN){try{await configureTelegramBot();botReady=true;}catch(error){botError='Telegram bot ulanmagan. Administrator bot sozlamalarini tekshirishi kerak.';console.error('Telegram auto-setup failed',{message:(error as Error).message});}}return reply({demo:!process.env.DATABASE_URL,telegram:!!process.env.TELEGRAM_BOT_TOKEN,botReady,botError,botUsername:(process.env.TELEGRAM_BOT_USERNAME||process.env.VITE_TELEGRAM_BOT_USERNAME||'').replace(/^@/,''),geocoding:!!process.env.YANDEX_GEOCODER_API_KEY,testLoginEnabled:testLoginEnabled()});}
+   if(action==='config'&&method==='GET')return reply({
+    demo:!process.env.DATABASE_URL,telegram:!!process.env.TELEGRAM_BOT_TOKEN,
+    botUsername:(process.env.TELEGRAM_BOT_USERNAME||process.env.VITE_TELEGRAM_BOT_USERNAME||'').replace(/^@/,''),
+    geocoding:!!process.env.YANDEX_GEOCODER_API_KEY,testLoginEnabled:testLoginEnabled()
+   });
   if(action==='listings'&&method==='GET'&&!process.env.DATABASE_URL)return reply({items:demoListings,demo:true,hasMore:false});
   const sql=database();
-  await ensureAuthSchema(sql);
-  if(action==='health'&&method==='GET'){await sql`SELECT 1`;return reply({ok:true});}
+  if(action==='health'&&method==='GET'){
+   await sql`SELECT route_guides,cargo_lots FROM listings LIMIT 0`;
+   await sql`SELECT user_id FROM password_resets LIMIT 0`;
+   return reply({ok:true});
+  }
   if(action==='telegram-webhook'&&method==='POST')return reply(await webhook(req,sql,await readBody(req)));
   if(method!=='GET'){
    const origin=req.headers.origin;const expected=process.env.APP_URL??fail(503,'APP_URL sozlanmagan.');
@@ -167,7 +169,32 @@ export async function handler(req:IncomingMessage & {body?:unknown},res:ServerRe
        const phone=phoneSchema.parse(b.phone),password=strongPasswordSchema.parse(b.password),name=nameSchema.parse(b.name);await limit(sql,'auth-phone:'+digest(phone),6,900);const exists=await sql`SELECT id FROM users WHERE phone=${phone}`;if(exists.length)fail(409,'Bu telefon bilan hisob mavjud. Kirish bo‘limidan foydalaning.');const username=(process.env.TELEGRAM_BOT_USERNAME||process.env.VITE_TELEGRAM_BOT_USERNAME||'').replace(/^@/,'');if(!process.env.TELEGRAM_BOT_TOKEN||!username)fail(503,'Telegram bot username yoki tokeni sozlanmagan.');const linkToken=randomBytes(24).toString('base64url'),passwordHash=await hashPassword(password);await sql`UPDATE phone_verifications SET used_at=now() WHERE phone=${phone} AND used_at IS NULL`;const rows=await sql`INSERT INTO phone_verifications(phone,name,password_hash,link_token_hash) VALUES(${phone},${name},${passwordHash},${digest(linkToken)}) RETURNING id,expires_at`;return reply({challengeId:rows[0].id,botUrl:`https://t.me/${username}?start=verify_${linkToken}`,expiresAt:rows[0].expires_at},201);
    }
     if(b.mode==='register-verify'){
-      const challengeId=z.uuid().parse(b.challengeId),code=verificationCodeSchema.parse(b.code);const codeHash=digest(`${challengeId}:${code}`);const rows=await sql`WITH verified AS (UPDATE phone_verifications SET used_at=now(),attempts=attempts+1 WHERE id=${challengeId} AND code_hash=${codeHash} AND used_at IS NULL AND expires_at>now() AND code_expires_at>now() AND attempts<5 RETURNING *), created AS (INSERT INTO users(phone,password_hash,name,telegram_id,phone_verified_at,onboarding_complete) SELECT phone,password_hash,name,telegram_id,now(),false FROM verified ON CONFLICT DO NOTHING RETURNING *) SELECT * FROM created`;if(!rows.length){await sql`UPDATE phone_verifications SET attempts=attempts+1 WHERE id=${challengeId} AND used_at IS NULL`;fail(400,'Kod noto‘g‘ri, eskirgan yoki telefon allaqachon ro‘yxatdan o‘tgan.');}await sql`DELETE FROM telegram_states WHERE challenge_id=${challengeId}`;return reply(await session(sql,rows[0]),201);
+      const challengeId=z.uuid().parse(b.challengeId),code=verificationCodeSchema.parse(b.code);
+      const codeHash=digest(`${challengeId}:${code}`);
+      const rows=await sql`
+       WITH challenge AS MATERIALIZED (
+        SELECT * FROM phone_verifications
+        WHERE id=${challengeId} AND code_hash=${codeHash} AND telegram_id IS NOT NULL
+         AND used_at IS NULL AND expires_at>now() AND code_expires_at>now() AND attempts<5
+        FOR UPDATE
+       ), linked AS (
+        INSERT INTO users(phone,password_hash,name,telegram_id,phone_verified_at,onboarding_complete)
+        SELECT phone,password_hash,name,telegram_id,now(),false FROM challenge
+        ON CONFLICT(telegram_id) DO UPDATE
+         SET phone=EXCLUDED.phone,password_hash=EXCLUDED.password_hash,name=EXCLUDED.name,phone_verified_at=now()
+         WHERE NOT users.suspended AND users.password_hash IS NULL
+          AND (users.phone='' OR users.phone=EXCLUDED.phone)
+        RETURNING *
+       ), consumed AS (
+        UPDATE phone_verifications SET used_at=now(),attempts=attempts+1
+        WHERE id=${challengeId} AND EXISTS(SELECT 1 FROM linked)
+       )
+       SELECT * FROM linked`;
+      if(!rows.length){
+       await sql`UPDATE phone_verifications SET attempts=attempts+1 WHERE id=${challengeId} AND used_at IS NULL AND attempts<5 AND expires_at>now()`;
+       fail(400,'Kod noto‘g‘ri, eskirgan yoki hisob allaqachon ro‘yxatdan o‘tgan.');
+      }
+      return reply(await session(sql,rows[0]),201);
     }
       const credential=loginSchema.parse(b.login||b.phone),rawPassword=z.string().min(4).max(128).parse(b.password);
       if(testLoginEnabled()&&credential.toLowerCase()===TEST_LOGIN){
@@ -181,20 +208,46 @@ export async function handler(req:IncomingMessage & {body?:unknown},res:ServerRe
   }
   if(action==='listings'&&method==='GET'){
    const kind=z.enum(['cargo','truck']).nullable().parse(url.searchParams.get('kind'));const from=z.string().max(100).parse(url.searchParams.get('from')||'');const to=z.string().max(100).parse(url.searchParams.get('to')||'');
-   const offset=z.coerce.number().int().min(0).max(10000).parse(url.searchParams.get('offset')||0);
-   const search=String(url.searchParams.get('query')||'').slice(0,120),body=String(url.searchParams.get('body')||''),payment=String(url.searchParams.get('payment')||''),chip=String(url.searchParams.get('chip')||''),sort=String(url.searchParams.get('sort')||'new');
+    const search=String(url.searchParams.get('query')||'').trim().slice(0,120),body=String(url.searchParams.get('body')||''),payment=String(url.searchParams.get('payment')||''),chip=String(url.searchParams.get('chip')||'');
+    const sort=z.enum(['new','price','weight']).parse(url.searchParams.get('sort')||'new');
+    const rawCursor=url.searchParams.get('cursor');
+    const cursor=rawCursor?z.object({sort:z.literal(sort),value:z.number(),at:z.iso.datetime({offset:true}),id:z.uuid()}).parse(JSON.parse(Buffer.from(rawCursor,'base64url').toString('utf8'))):null;
    const maxWeight=z.coerce.number().min(0).max(100).parse(url.searchParams.get('maxWeight')||0),verified=url.searchParams.get('verified')==='true';
     const saved=url.searchParams.get('saved');let savedIds:string[]=[];
     if(saved){try{savedIds=z.array(z.uuid()).max(500).parse(JSON.parse(saved));}catch{fail(400,'Saqlangan e’lonlar filtri noto‘g‘ri.');}}
-   const limitCount=z.coerce.number().int().min(1).max(1000).parse(url.searchParams.get('limit')||100);
-   const rows=await sql`SELECT l.*,u.name owner_name,u.role owner_role,u.verified,(SELECT round(avg(r.rating),1) FROM reviews r WHERE r.target_id=u.id) rating FROM listings l JOIN users u ON u.id=l.owner_id WHERE l.status='active' AND l.expires_at>now() AND NOT u.suspended AND (${kind}::text IS NULL OR l.kind=${kind}) AND (${from}='' OR l.origin ILIKE ${'%'+from+'%'}) AND (${to}='' OR l.destination ILIKE ${'%'+to+'%'}) AND (${search}='' OR l.title ILIKE ${'%'+search+'%'} OR l.origin ILIKE ${'%'+search+'%'} OR l.destination ILIKE ${'%'+search+'%'})
+    const limitCount=z.coerce.number().int().min(1).max(100).parse(url.searchParams.get('limit')||50);
+    const rows=await sql`
+     SELECT l.id,l.owner_id,l.kind,l.title,l.origin,l.destination,l.pickup,l.dropoff,l.pickup position,
+      l.weight,l.volume,l.length,l.free_weight,l.free_volume,l.free_length,l.body,l.vehicle,l.payment,l.price,
+      l.dogruz,l.urgent,l.status,l.route_kind,l.distance_km,l.departure,l.expires_at,l.created_at,
+      to_char(l.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') cursor_at,
+      ordering.value sort_value,u.name owner_name,u.role owner_role,u.verified
+     FROM listings l JOIN users u ON u.id=l.owner_id
+     CROSS JOIN LATERAL (SELECT CASE ${sort}::text WHEN 'price' THEN -l.price::float8 WHEN 'weight' THEN l.weight ELSE 0::float8 END AS value) ordering
+     WHERE l.status='active' AND l.expires_at>now() AND NOT u.suspended AND (${kind}::text IS NULL OR l.kind=${kind})
+      AND (${from}='' OR l.origin ILIKE ${'%'+from+'%'}) AND (${to}='' OR l.destination ILIKE ${'%'+to+'%'})
+      AND (${search}='' OR l.title ILIKE ${'%'+search+'%'} OR l.origin ILIKE ${'%'+search+'%'} OR l.destination ILIKE ${'%'+search+'%'})
  AND (${body}='' OR l.body=${body}) AND (${payment}='' OR l.payment=${payment})
  AND (NOT ${verified} OR u.verified)
  AND (${maxWeight}=0 OR CASE WHEN l.kind='truck' THEN l.free_weight ELSE l.weight END<=${maxWeight})
  AND (${chip}<>'dogruz' OR l.dogruz) AND (${chip}<>'cash' OR l.payment='cash') AND (${chip}<>'urgent' OR l.urgent)
  AND (${saved}::text IS NULL OR l.id=ANY(${savedIds}::uuid[]))
- ORDER BY CASE WHEN ${sort}='price' THEN l.price END ASC,CASE WHEN ${sort}='weight' THEN l.weight END DESC,l.created_at DESC,l.id LIMIT ${limitCount+1} OFFSET ${offset}`;
-   return reply({items:rows.slice(0,limitCount).map(listing),demo:false,hasMore:rows.length>limitCount});
+  AND (${cursor!==null}=false OR (ordering.value,l.created_at,l.id)<(${cursor?.value??0}::float8,${cursor?.at??null}::timestamptz,${cursor?.id??null}::uuid))
+  ORDER BY ordering.value DESC,l.created_at DESC,l.id DESC LIMIT ${limitCount+1}`;
+   const hasMore=rows.length>limitCount,last=rows[limitCount-1];
+   const nextCursor=hasMore?Buffer.from(JSON.stringify({sort,value:Number(last.sort_value),at:last.cursor_at,id:last.id})).toString('base64url'):null;
+   if(!saved&&!search&&!cursor&&!url.searchParams.has('fresh'))res.setHeader('Vercel-CDN-Cache-Control','public, s-maxage=15, stale-while-revalidate=15');
+   return reply({items:rows.slice(0,limitCount).map(({sort_value,cursor_at,...row})=>listing({...row,route:[]})),demo:false,hasMore,nextCursor});
+  }
+  if(action==='listing'&&method==='GET'){
+   const id=uid(url.searchParams.get('id'));
+   const rows=await sql`
+    SELECT l.*,u.name owner_name,u.role owner_role,u.verified,
+     (SELECT round(avg(r.rating),1) FROM reviews r WHERE r.target_id=u.id) rating
+    FROM listings l JOIN users u ON u.id=l.owner_id
+    WHERE l.id=${id} AND l.status='active' AND l.expires_at>now() AND NOT u.suspended`;
+   if(!rows.length)fail(404,'E’lon faol emas yoki topilmadi.');
+   return reply({item:listing({...rows[0],position:rows[0].pickup,gps_at:null,plate:''})});
   }
    if(action==='admin-auth'&&method==='POST'){
     const b=z.object({username:adminUsernameSchema,password:z.string().min(8).max(128)}).parse(await readBody(req)),ip=process.env.VERCEL?String(req.headers['x-vercel-forwarded-for']||req.socket.remoteAddress):String(req.socket.remoteAddress);await limit(sql,'admin-login:'+digest(ip),8,900);
@@ -223,7 +276,14 @@ export async function handler(req:IncomingMessage & {body?:unknown},res:ServerRe
      if(!admin.super_admin)fail(403,'Faqat bosh administrator adminlarni boshqaradi.');const items=await sql`SELECT id,username,name,super_admin,disabled,last_login_at,created_at FROM admin_accounts ORDER BY created_at`;return reply({items,hasMore:false});
     }
     if(action==='admin-users'&&method==='PATCH'){
-     const b=z.object({id:z.uuid(),operation:z.enum(['verify','suspend','revoke-sessions','reset-access']),value:z.boolean().optional()}).parse(await readBody(req));if(b.operation==='verify')await sql`UPDATE users SET verified=${!!b.value} WHERE id=${b.id}`;if(b.operation==='suspend'){await sql`UPDATE users SET suspended=${!!b.value},tracking_trip=CASE WHEN ${!!b.value} THEN NULL ELSE tracking_trip END WHERE id=${b.id}`;if(b.value)await sql`DELETE FROM sessions WHERE user_id=${b.id}`;}if(b.operation==='revoke-sessions')await sql`DELETE FROM sessions WHERE user_id=${b.id}`;if(b.operation==='reset-access')await sql.transaction([sql`UPDATE users SET password_hash=NULL WHERE id=${b.id}`,sql`DELETE FROM sessions WHERE user_id=${b.id}`]);await adminAudit(sql,admin,b.operation,'user',b.id,{value:b.value});return reply({ok:true});
+     const b=z.object({id:z.uuid(),operation:z.enum(['verify','suspend','revoke-sessions','reset-access']),value:z.boolean().optional()}).parse(await readBody(req));
+     const changes=[];
+     if(b.operation==='verify')changes.push(sql`UPDATE users SET verified=${!!b.value} WHERE id=${b.id}`);
+     if(b.operation==='suspend')changes.push(sql`UPDATE users SET suspended=${!!b.value},tracking_trip=CASE WHEN ${!!b.value} THEN NULL ELSE tracking_trip END WHERE id=${b.id}`);
+     if(b.operation==='reset-access')changes.push(sql`UPDATE users SET password_hash=NULL WHERE id=${b.id}`);
+     if(b.operation==='revoke-sessions'||b.operation==='reset-access'||b.operation==='suspend'&&b.value)changes.push(sql`DELETE FROM sessions WHERE user_id=${b.id}`);
+     await sql.transaction([...changes,adminAudit(sql,admin,b.operation,'user',b.id,{value:b.value})]);
+     return reply({ok:true});
     }
     if(action==='admin-listings'&&method==='PATCH'){
      const b=z.object({id:z.uuid(),operation:z.literal('close')}).parse(await readBody(req));
@@ -237,11 +297,45 @@ export async function handler(req:IncomingMessage & {body?:unknown},res:ServerRe
      if(!rows.length)fail(404,'Reys topilmadi.');
      await sql.transaction([sql`SELECT change_booking(${b.id},${rows[0].owner_id},'cancelled',${randomUUID()})`,adminAudit(sql,admin,'cancel','booking',b.id)]);return reply({ok:true});
     }
-    if(action==='admin-reports'&&method==='PATCH'){const b=z.object({id:z.uuid(),resolved:z.boolean()}).parse(await readBody(req));await sql`UPDATE reports SET resolved=${b.resolved} WHERE id=${b.id}`;await adminAudit(sql,admin,b.resolved?'resolve':'reopen','report',b.id);return reply({ok:true});}
+    if(action==='admin-reports'&&method==='PATCH'){
+     const b=z.object({id:z.uuid(),resolved:z.boolean()}).parse(await readBody(req));
+     await sql.transaction([sql`UPDATE reports SET resolved=${b.resolved} WHERE id=${b.id}`,adminAudit(sql,admin,b.resolved?'resolve':'reopen','report',b.id)]);
+     return reply({ok:true});
+    }
     if(action==='admin-bot'&&method==='POST'){telegramSetup=null;const configured=await configureTelegramBot(),info=await telegramCall<{url:string;pending_update_count:number;last_error_message?:string}>('getWebhookInfo',{});await adminAudit(sql,admin,'configure','telegram');return reply({ok:true,...configured,pending:info.pending_update_count,lastError:info.last_error_message||null});}
-    if(action==='admin-password'&&method==='PATCH'){const b=z.object({current:z.string().max(128),next:strongPasswordSchema}).parse(await readBody(req)),rows=await sql`SELECT password_hash FROM admin_accounts WHERE id=${admin.id}`;if(!await verifyPassword(b.current,rows[0].password_hash))fail(401,"Joriy admin paroli noto'g'ri.");const hash=await hashPassword(b.next);await adminAudit(sql,admin,'change-password','admin',admin.id);await sql.transaction([sql`UPDATE admin_accounts SET password_hash=${hash},updated_at=now() WHERE id=${admin.id}`,sql`DELETE FROM admin_sessions WHERE admin_id=${admin.id}`]);return reply({ok:true});}
-    if(action==='admin-accounts'&&method==='POST'){if(!admin.super_admin)fail(403,'Faqat bosh administrator yangi admin yaratadi.');const b=z.object({username:adminUsernameSchema,name:nameSchema,password:strongPasswordSchema,super_admin:z.boolean().default(false)}).parse(await readBody(req)),hash=await hashPassword(b.password);const rows=await sql`INSERT INTO admin_accounts(username,name,password_hash,super_admin) VALUES(${b.username},${b.name},${hash},${b.super_admin}) RETURNING id`;await adminAudit(sql,admin,'create','admin',String(rows[0].id),{username:b.username,super_admin:b.super_admin});return reply({ok:true},201);}
-    if(action==='admin-accounts'&&method==='PATCH'){if(!admin.super_admin)fail(403,'Faqat bosh administrator adminlarni boshqaradi.');const b=z.object({id:z.uuid(),disabled:z.boolean()}).parse(await readBody(req));if(b.id===admin.id)fail(400,'O‘zingizni o‘chirib qo‘ya olmaysiz.');await sql`UPDATE admin_accounts SET disabled=${b.disabled},updated_at=now() WHERE id=${b.id}`;if(b.disabled)await sql`DELETE FROM admin_sessions WHERE admin_id=${b.id}`;await adminAudit(sql,admin,b.disabled?'disable':'enable','admin',b.id);return reply({ok:true});}
+    if(action==='admin-password'&&method==='PATCH'){
+     const b=z.object({current:z.string().max(128),next:strongPasswordSchema}).parse(await readBody(req));
+     const rows=await sql`SELECT password_hash FROM admin_accounts WHERE id=${admin.id}`;
+     if(!rows.length||!await verifyPassword(b.current,rows[0].password_hash))fail(401,'Joriy admin paroli noto‘g‘ri.');
+     const hash=await hashPassword(b.next);
+     await sql.transaction([
+      sql`UPDATE admin_accounts SET password_hash=${hash},updated_at=now() WHERE id=${admin.id}`,
+      sql`DELETE FROM admin_sessions WHERE admin_id=${admin.id}`,
+      adminAudit(sql,admin,'change-password','admin',admin.id)
+     ]);
+     return reply({ok:true});
+    }
+    if(action==='admin-accounts'&&method==='POST'){
+     if(!admin.super_admin)fail(403,'Faqat bosh administrator yangi admin yaratadi.');
+     const b=z.object({username:adminUsernameSchema,name:nameSchema,password:strongPasswordSchema,super_admin:z.boolean().default(false)}).parse(await readBody(req));
+     const hash=await hashPassword(b.password),id=randomUUID();
+     await sql.transaction([
+      sql`INSERT INTO admin_accounts(id,username,name,password_hash,super_admin) VALUES(${id},${b.username},${b.name},${hash},${b.super_admin})`,
+      adminAudit(sql,admin,'create','admin',id,{username:b.username,super_admin:b.super_admin})
+     ]);
+     return reply({ok:true},201);
+    }
+    if(action==='admin-accounts'&&method==='PATCH'){
+     if(!admin.super_admin)fail(403,'Faqat bosh administrator adminlarni boshqaradi.');
+     const b=z.object({id:z.uuid(),disabled:z.boolean()}).parse(await readBody(req));
+     if(b.id===admin.id)fail(400,'O‘zingizni o‘chirib qo‘ya olmaysiz.');
+     await sql.transaction([
+      sql`UPDATE admin_accounts SET disabled=${b.disabled},updated_at=now() WHERE id=${b.id}`,
+      ...(b.disabled?[sql`DELETE FROM admin_sessions WHERE admin_id=${b.id}`]:[]),
+      adminAudit(sql,admin,b.disabled?'disable':'enable','admin',b.id)
+     ]);
+     return reply({ok:true});
+    }
    }
   const user=await actor(req,sql);
   if(method!=='GET')await limit(sql,'write:'+user.id,60,60);
@@ -287,12 +381,55 @@ export async function handler(req:IncomingMessage & {body?:unknown},res:ServerRe
   if(action==='contact'&&method==='GET'){
    await limit(sql,'contact:'+user.id,40,3600);const id=uid(url.searchParams.get('id'));const rows=await sql`SELECT u.phone,u.name FROM listings l JOIN users u ON u.id=l.owner_id WHERE l.id=${id} AND NOT u.suspended AND (l.status='active' AND l.expires_at>now() OR l.owner_id=${user.id} OR EXISTS(SELECT 1 FROM bookings b JOIN listings c ON c.id=b.cargo_id JOIN listings t ON t.id=b.truck_id WHERE (c.id=l.id OR t.id=l.id) AND ${user.id} IN(c.owner_id,t.owner_id)))`;if(!rows.length)fail(404,'E’lon topilmadi.');return reply(rows[0]);
   }
+  if(action==='trip-position'&&method==='GET'){
+   const id=uid(url.searchParams.get('id'));
+   const rows=await sql`
+    SELECT t.position,t.gps_at FROM listings t JOIN users u ON u.id=t.owner_id
+    WHERE t.id=${id} AND t.kind='truck' AND t.status='active' AND t.expires_at>now()
+     AND NOT u.suspended AND u.tracking_trip=t.id AND t.gps_at IS NOT NULL
+     AND (t.owner_id=${user.id} OR EXISTS(
+      SELECT 1 FROM bookings b JOIN listings c ON c.id=b.cargo_id
+      WHERE b.truck_id=t.id AND b.status IN ('accepted','loaded') AND c.owner_id=${user.id}
+     ))`;
+   return reply({location:rows[0]??null});
+  }
   if(action==='matches'&&method==='GET'){
    const id=uid(url.searchParams.get('id'));const ts=await sql`SELECT * FROM listings WHERE id=${id} AND kind='truck' AND status='active' AND expires_at>now() AND EXISTS(SELECT 1 FROM users WHERE users.id=listings.owner_id AND NOT suspended)`;if(!ts.length)fail(404,'Reys topilmadi.');const truck=listing(ts[0]);
-   const rows=await sql`SELECT c.*,u.name owner_name,u.role owner_role,u.verified FROM listings c JOIN users u ON u.id=c.owner_id JOIN listings t ON t.id=${id} WHERE c.kind='cargo' AND c.status='active' AND c.expires_at>now() AND NOT u.suspended AND c.owner_id<>t.owner_id AND c.dogruz AND t.dogruz AND c.body=t.body AND c.loading=t.loading AND c.payment=t.payment AND abs(extract(epoch FROM(c.departure-t.departure)))<=86400 AND NOT EXISTS(SELECT 1 FROM bookings r JOIN listings other ON other.id=r.cargo_id WHERE r.truck_id=t.id AND r.status IN('accepted','loaded') AND NOT other.dogruz) AND route_capacity_available(c.id,t.id) AND ST_DWithin(c.pickup_geom::geography,t.route_geom::geography,15000) AND ST_DWithin(c.dropoff_geom::geography,t.route_geom::geography,15000) ORDER BY c.created_at DESC LIMIT 200`;
+   const rows=await sql`
+    WITH truck AS MATERIALIZED (
+     SELECT id,owner_id,weight,volume,length,body,loading,payment,dogruz,departure,route_geom FROM listings WHERE id=${id}
+    ), existing_load AS MATERIALIZED (
+     SELECT i.* FROM truck t CROSS JOIN LATERAL truck_load_intervals(t.id) i
+    ), candidates AS MATERIALIZED (
+     SELECT c.id FROM listings c CROSS JOIN truck t JOIN users u ON u.id=c.owner_id
+     WHERE c.kind='cargo' AND c.status='active' AND c.expires_at>now() AND NOT u.suspended AND c.owner_id<>t.owner_id
+      AND c.dogruz AND t.dogruz AND c.body=t.body AND c.loading=t.loading AND c.payment=t.payment
+      AND c.departure BETWEEN t.departure-interval '24 hours' AND t.departure+interval '24 hours'
+      AND NOT EXISTS(SELECT 1 FROM bookings r JOIN listings other ON other.id=r.cargo_id
+       WHERE r.truck_id=t.id AND r.status IN ('accepted','loaded') AND NOT other.dogruz)
+      AND ST_DWithin(c.pickup_geom::geography,t.route_geom::geography,15000)
+      AND ST_DWithin(c.dropoff_geom::geography,t.route_geom::geography,15000)
+    )
+    SELECT c.id,c.owner_id,c.kind,c.title,c.origin,c.destination,c.pickup,c.dropoff,c.pickup position,
+     c.stops,c.route_kind,c.weight,c.volume,c.length,c.free_weight,c.free_volume,c.free_length,
+     c.body,c.loading,c.payment,c.price,c.dogruz,c.status,c.departure,c.expires_at,c.temp_min,c.temp_max,
+     u.name owner_name,u.role owner_role,u.verified
+    FROM candidates k JOIN listings c ON c.id=k.id JOIN users u ON u.id=c.owner_id CROSS JOIN truck t
+    WHERE cargo_route_compatible(c.id,t.id)
+     AND NOT EXISTS (
+      WITH load AS MATERIALIZED (
+       SELECT * FROM existing_load UNION ALL SELECT * FROM cargo_intervals(c.id,t.id)
+      )
+      SELECT 1 FROM (SELECT DISTINCT a FROM load) p CROSS JOIN LATERAL (
+       SELECT sum(weight) weight,sum(volume) volume,sum(length) length FROM load WHERE a<=p.a AND b>p.a
+      ) peak
+      WHERE peak.weight>t.weight+.000001 OR peak.volume>t.volume+.000001 OR peak.length>t.length+.000001
+     )
+    ORDER BY c.created_at DESC,c.id DESC LIMIT 200`;
    const items=rows.map(listing).map(c=>matchCargo(truck,c,15,true)).filter((m):m is NonNullable<typeof m>=>!!m).sort((a,b)=>b.cargo.price/Math.max(b.detour,1)-a.cargo.price/Math.max(a.detour,1));
    const back=await sql`SELECT c.*,u.name owner_name,u.role owner_role,u.verified FROM listings c JOIN users u ON u.id=c.owner_id JOIN listings t ON t.id=${id} WHERE c.kind='cargo' AND c.status='active' AND c.expires_at>now() AND NOT u.suspended AND c.owner_id<>t.owner_id AND c.body=t.body AND c.payment=t.payment AND c.weight<=t.weight AND c.volume<=t.volume AND c.length<=t.length AND c.departure>=t.departure AND ST_DWithin(c.pickup_geom::geography,t.dropoff_geom::geography,30000) AND ST_DWithin(c.dropoff_geom::geography,t.pickup_geom::geography,50000) LIMIT 10`;
-   return reply({items:items.slice(0,20),backhaul:back.map(listing)});
+   const summary=(item:Listing)=>({...item,route:[],position:item.pickup,gps_at:undefined,plate:''});
+   return reply({items:items.slice(0,20).map(match=>({...match,cargo:summary(match.cargo)})),backhaul:back.map(listing).map(summary)});
   }
   if(action==='bookings'&&method==='GET'){
    const rows=await sql`SELECT b.*,c.owner_id cargo_owner,t.owner_id truck_owner,c.title cargo_title,c.origin,c.destination,c.price,jsonb_array_length(c.cargo_lots) cargo_lot_count,t.title truck_title,EXISTS(SELECT 1 FROM reviews r WHERE r.booking_id=b.id AND r.author_id=${user.id}) reviewed FROM bookings b JOIN listings c ON c.id=b.cargo_id JOIN listings t ON t.id=b.truck_id WHERE ${user.id} IN(c.owner_id,t.owner_id) ORDER BY b.created_at DESC LIMIT 200`;return reply({items:rows});

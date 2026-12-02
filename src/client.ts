@@ -7,7 +7,7 @@ export function getAdminToken(){return sessionStorage.getItem('elogistika-admin-
 export function saveAdminAuth(token:string){sessionStorage.setItem('elogistika-admin-token',token);}
 export function clearAdminAuth(){sessionStorage.removeItem('elogistika-admin-token');}
 export async function api<T>(action:string,method='GET',body?:unknown,params:Record<string,string>={},signal?:AbortSignal):Promise<T>{
- const query=new URLSearchParams({action,...params});const token=getToken();
+ const query=new URLSearchParams({action,...params});const token=method==='GET'&&['listings','listing','config'].includes(action)?null:getToken();
  const res=await fetch(`/api?${query}`,{method,headers:{...(method!=='GET'?{'Content-Type':'application/json'}:{}),...(token?{Authorization:`Bearer ${token}`}:{})},body:body===undefined?undefined:JSON.stringify(body),signal:signal?AbortSignal.any([signal,AbortSignal.timeout(20000)]):AbortSignal.timeout(20000)});
  const data=await res.json().catch(()=>({error:'Server javobi o‘qilmadi. Vercel API sozlamasini tekshiring.'}));
  if(!res.ok)throw new ApiError(res.status,data.error||'So‘rov bajarilmadi.',data.code,data.reason);return data;
@@ -21,8 +21,19 @@ export async function adminApi<T>(action:string,method='GET',body?:unknown,param
 type QueueItem={id:string;userId:string;action:'bookings'|'gps';method:string;body:unknown;created:number;error?:string;attempts:number;retryAt:number};
 const db=new Dexie('yolyuk-offline') as Dexie & { outbox:EntityTable<QueueItem,'id'>; cache:EntityTable<{key:string;items:Listing[];demo:boolean;at:number},'key'> };
 db.version(1).stores({outbox:'id,userId,created',cache:'key'});
-export async function cacheListings(items:Listing[],demo:boolean,key='public'){try{await db.cache.put({key,items,demo,at:Date.now()});}catch{/* private browsing may disable IndexedDB */}}
-export async function cachedListings(key='public'){try{return await db.cache.get(key);}catch{return undefined;}}
+db.version(2).stores({outbox:'id,userId,created',cache:'key,at'}).upgrade(tx=>tx.table('cache').clear());
+export async function cacheListings(items:Listing[],demo:boolean,key='public'){
+ try{
+  await db.cache.put({key,items,demo,at:Date.now()});
+  await db.cache.orderBy('at').reverse().offset(24).delete();
+ }catch{}
+}
+export async function cachedListings(key='public'){
+ try{
+  const entry=await db.cache.get(key);
+  return entry&&Date.now()-entry.at<24*3600000?entry:undefined;
+ }catch{return undefined;}
+}
 export async function queueAction(userId:string,action:QueueItem['action'],body:unknown){
  const b=body as {event_id?:string;id?:string};const id=b.event_id||crypto.randomUUID();
  if(action==='gps')await db.outbox.where('userId').equals(userId).filter(v=>v.action==='gps'&&(v.body as {id:string}).id===b.id).delete();

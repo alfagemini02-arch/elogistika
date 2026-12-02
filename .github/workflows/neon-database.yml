@@ -6,6 +6,8 @@ on:
     types: [completed]
     branches: [main]
   workflow_dispatch:
+  schedule:
+    - cron: '23 1 * * *'
 
 concurrency:
   group: neon-production-database
@@ -17,7 +19,7 @@ permissions:
 jobs:
   migrate:
     if: >-
-      github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' ||
       (github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.event == 'push' &&
        github.event.workflow_run.head_repository.full_name == github.repository)
@@ -37,13 +39,24 @@ jobs:
           node-version: 24
 
       - name: Install project dependencies
-        run: npm install --ignore-scripts --no-audit --no-fund
+        run: npm ci --ignore-scripts --no-audit --no-fund
 
       - name: Check application before migration
+        if: github.event_name == 'workflow_dispatch'
         run: npm test && npm run build
 
       - name: Provision Neon and migrate database
         run: node scripts/neon-deploy.mjs
         env:
           NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          NEON_MIGRATION_DATABASE_URL: ${{ secrets.NEON_MIGRATION_DATABASE_URL }}
+          NEON_CLEANUP_ONLY: ${{ github.event_name == 'schedule' }}
           NEON_PROJECT_NAME: elogistika
+
+      - name: Deploy the verified commit to Vercel
+        if: github.event_name != 'schedule' && vars.VERCEL_DEPLOY_AFTER_MIGRATION == 'true'
+        run: npx --yes vercel deploy --prod --yes --token "$VERCEL_TOKEN"
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}

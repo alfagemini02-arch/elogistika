@@ -22,11 +22,23 @@ export type YandexApi={
 let yandexLoader:Promise<YandexApi>|null=null;
 const yandexGlobal=()=> (window as typeof window&{ymaps3?:YandexApi}).ymaps3;
 
+export function routeBounds(points:Point[]):[Point,Point]{
+ let minLng=Infinity,maxLng=-Infinity,minLat=Infinity,maxLat=-Infinity;
+ for(const [lng,lat] of points){
+  minLng=Math.min(minLng,lng);maxLng=Math.max(maxLng,lng);
+  minLat=Math.min(minLat,lat);maxLat=Math.max(maxLat,lat);
+ }
+ const lngPad=Math.max(.08,(maxLng-minLng)*.16),latPad=Math.max(.06,(maxLat-minLat)*.16);
+ return [[minLng-lngPad,minLat-latPad],[maxLng+lngPad,maxLat+latPad]];
+}
+
 export function loadYandexMaps(key:string):Promise<YandexApi>{
  if(yandexLoader)return yandexLoader;
  const existing=yandexGlobal();
+ let cancel=()=>{};
  const loaded=existing?Promise.resolve(existing):new Promise<YandexApi>((resolve,reject)=>{
   const script=document.createElement('script');
+  cancel=()=>{script.onload=null;script.onerror=null;script.remove();};
   script.src=`https://api-maps.yandex.ru/v3/?apikey=${encodeURIComponent(key)}&lang=ru_RU`;
   script.async=true;
   script.onload=()=>{
@@ -40,10 +52,11 @@ export function loadYandexMaps(key:string):Promise<YandexApi>{
   };
   document.head.appendChild(script);
  });
- yandexLoader=loaded.then(async api=>{
-  await api.ready;
-  return api;
- }).catch(error=>{yandexLoader=null;throw error;});
+ const attempt=new Promise<YandexApi>((resolve,reject)=>{
+  const timer=setTimeout(()=>reject(new Error('Xarita xizmati vaqtida javob bermadi. Qayta urinib ko‘ring.')),12000);
+  loaded.then(async api=>{await api.ready;return api;}).then(resolve,reject).finally(()=>clearTimeout(timer));
+ });
+ yandexLoader=attempt.catch(error=>{cancel();yandexLoader=null;throw error;});
  return yandexLoader;
 }
 

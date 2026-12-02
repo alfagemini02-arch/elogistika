@@ -1,3 +1,4 @@
+import { LocateFixed } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { Map as MapIcon, Truck, Package, Bookmark, UserRound, Plus, Search, SlidersHorizontal, ArrowUpDown, ChevronRight, X, Moon, Sun, ShieldCheck, Phone, Flag, Weight, Box, Ruler, CalendarDays, Banknote, Navigation, WifiOff, Info, Check, Menu, RefreshCw, Star, ArrowLeft } from 'lucide-react';
 import { bodies, cities, payments, roles, vehicles, states, money, prettyDate, matchCargo, type User, type Listing } from './domain';
@@ -5,13 +6,14 @@ import { api, ApiError, getToken, saveAuth, clearAuth, cacheListings, cachedList
 import { demoListings } from './demo';
 import { Modal, AuthForm, ListingForm, OfferForm, Field, ErrorText, SetPasswordForm } from './Forms';
 import Dashboard, { Empty } from './Dashboard';
-import AdminPortal from './AdminPortal';
 import RouteDetails from './RouteDetails';
 import { initializeTelegramView } from './telegram';
 const LogisticsMap=lazy(()=>import('./Map'));
+const AdminPortal=lazy(()=>import('./AdminPortal'));
+type FeedPage={items:Listing[];demo:boolean;nextCursor?:string|null};
 type ModalName='auth'|'create'|'offer'|'report'|'about'|'set-password'|null;
 
-export default function App(){return window.location.pathname.replace(/\/+$/,'')==='/admin'?<AdminPortal/>:<PublicApp/>;}
+export default function App(){return window.location.pathname.replace(/\/+$/,'')==='/admin'?<Suspense fallback={<p>Admin panel yuklanmoqda…</p>}><AdminPortal/></Suspense>:<PublicApp/>;}
 function PublicApp(){
  const [items,setItems]=useState<Listing[]>([]),[mine,setMine]=useState<Listing[]>([]),[user,setUser]=useState<User|null>(null),[selected,setSelected]=useState<Listing|null>(null);
  const [demo,setDemo]=useState(false),[testLoginEnabled,setTestLoginEnabled]=useState(false),[loading,setLoading]=useState(true),[authChecking,setAuthChecking]=useState(true),[error,setError]=useState(''),[toast,setToast]=useState(''),[offline,setOffline]=useState(!navigator.onLine),[stale,setStale]=useState(false);
@@ -20,20 +22,47 @@ function PublicApp(){
  const [dark,setDark]=useState(()=>localStorage.getItem('yolyuk-theme')==='dark'),[saved,setSaved]=useState<string[]>(()=>{try{return (JSON.parse(localStorage.getItem('yolyuk-saved')||'[]') as unknown[]).filter((id):id is string=>typeof id==='string'&&/^[0-9a-f-]{36}$/i.test(id)).slice(0,500);}catch{return [];}}),[snap,setSnap]=useState(1),[more,setMore]=useState(false);
  const [hasMore,setHasMore]=useState(false),[loadingMore,setLoadingMore]=useState(false),[matches,setMatches]=useState<{cargo:Listing;detour:number}[]>([]),[backhaul,setBackhaul]=useState<Listing[]>([]),[matchLoading,setMatchLoading]=useState(false);
  const drag=useRef(0),didDrag=useRef(false),feedVersion=useRef(0);
+ const feedRequest=useRef<AbortController|null>(null),cursor=useRef<string|null>(null),expandedFeed=useRef(false);
+ const [detailError,setDetailError]=useState(''),[detailAttempt,retryDetail]=useState(0);
+ const [locationState,setLocationState]=useState<{id:string;position:Listing['position'];gps_at:string}|null>(null);
+ const [locationAttempt,requestLocation]=useState(0);
  const closeModal=useCallback(()=>setModal(null),[]);
  const notify=useCallback((s:string)=>setToast(s),[]);
- const loadedCount=useRef(100);
- const feedParams={kind,from,to,query,body,payment,chip,sort,maxWeight,verified:String(verified),...(view==='saved'?{saved:JSON.stringify(saved)}:{})};
+ const feedParams={kind,from,to,query:query.trim(),body,payment,chip,sort,maxWeight,verified:String(verified),...(view==='saved'?{saved:JSON.stringify(saved)}:{})};
  const feedKey=JSON.stringify(feedParams);
- useEffect(()=>{loadedCount.current=100;feedVersion.current++;setItems([]);setHasMore(false);setLoading(true);setStale(false);setError('');},[feedKey]);
- const refresh=useCallback(async()=>{
+ const showMap=['map','list','saved'].includes(view);
+ useEffect(()=>{
+  expandedFeed.current=false;cursor.current=null;feedVersion.current++;
+  setItems([]);setHasMore(false);setLoading(true);setStale(false);setError('');
+  return()=>{feedVersion.current++;feedRequest.current?.abort();feedRequest.current=null;};
+ },[feedKey,showMap]);
+ const refresh=useCallback(async(fresh=false)=>{
+  if(feedRequest.current)return;
+  const controller=new AbortController();feedRequest.current=controller;
   const version=++feedVersion.current;
-  try{const r=await api<{items:Listing[];demo:boolean;hasMore:boolean}>('listings','GET',undefined,{...JSON.parse(feedKey),limit:String(loadedCount.current)});if(version!==feedVersion.current)return;setItems(r.items);setDemo(r.demo);setHasMore(r.hasMore&&loadedCount.current<1000);setStale(false);setError('');void cacheListings(r.items,r.demo,feedKey);}
-  catch(e){if(version!==feedVersion.current)return;const cache=await cachedListings(feedKey);if(version!==feedVersion.current)return;if(cache){setItems(cache.items);setDemo(cache.demo);setStale(true);}setError((e as Error).message);}
-  finally{if(version===feedVersion.current)setLoading(false);}
+  try{
+   const r=await api<FeedPage>('listings','GET',undefined,{...JSON.parse(feedKey),...(fresh?{fresh:'1'}:{})},controller.signal);
+   if(version!==feedVersion.current)return;
+   cursor.current=r.nextCursor??null;expandedFeed.current=false;
+   setItems(r.items);setDemo(r.demo);setHasMore(!!cursor.current);setStale(false);setError('');
+   void cacheListings(r.items,r.demo,feedKey);
+  }catch(e){
+   if(version!==feedVersion.current||controller.signal.aborted)return;
+   const cache=await cachedListings(feedKey);if(version!==feedVersion.current)return;
+   if(cache){setItems(cache.items);setDemo(cache.demo);setStale(true);}
+   setError((e as Error).message);
+  }finally{
+   if(feedRequest.current===controller)feedRequest.current=null;
+   if(version===feedVersion.current)setLoading(false);
+  }
  },[feedKey]);
  const loadMine=useCallback(async()=>{if(!user){setMine([]);return;}try{const r=await api<{items:Listing[]}>('mine');setMine(r.items);}catch(e){if(e instanceof ApiError&&e.status===401){setUser(null);void clearAuth();}else notify((e as Error).message);}},[user?.id,notify]);
- useEffect(()=>{const initial=setTimeout(()=>void refresh(),250);const id=setInterval(()=>{if(document.visibilityState==='visible'&&navigator.onLine)void refresh();},30000);return()=>{clearTimeout(initial);clearInterval(id);};},[refresh]);
+ useEffect(()=>{
+  if(!showMap)return;
+  const initial=setTimeout(()=>void refresh(),300);
+  const id=setInterval(()=>{if(!expandedFeed.current&&document.visibilityState==='visible'&&navigator.onLine)void refresh();},30000);
+  return()=>{clearTimeout(initial);clearInterval(id);};
+ },[refresh,showMap]);
  useEffect(()=>{void loadMine();},[loadMine]);
  useEffect(()=>{
   let alive=true;let activeTelegram=telegram();let restoreTelegram=()=>{};
@@ -41,13 +70,13 @@ function PublicApp(){
   const waitForTelegram=async()=>{for(let attempt=0;attempt<20;attempt++){const current=telegram();if(current?.initData)return current;await new Promise(resolve=>setTimeout(resolve,100));}return telegram();};
   const applyUser=(next:User)=>{if(!alive)return;setUser(next);setKind(next.role==='shipper'?'truck':'cargo');if(!next.onboarding_complete)setView('profile');if(!next.onboarding_complete)notify("Telegram profilingiz aniqlandi. Telefon, ism va rolingizni tasdiqlab ro'yxatdan o'tishni yakunlang.");else if(!next.has_password)setModal('set-password');};
   const init=async()=>{try{
-   const cfg=await api<{demo:boolean;telegram:boolean;botReady?:boolean;botError?:string;testLoginEnabled?:boolean}>('config');
-   if(alive){setDemo(cfg.demo);setTestLoginEnabled(!!cfg.testLoginEnabled);if(cfg.telegram&&!cfg.botReady)notify(cfg.botError||'Telegram token topildi, lekin webhook avtomatik ulanmagan. Vercel bot sozlamalarini tekshiring.');}
+   const cfg=await api<{demo:boolean;telegram:boolean;testLoginEnabled?:boolean}>('config');
+   if(alive){setDemo(cfg.demo);setTestLoginEnabled(!!cfg.testLoginEnabled);}
    let authenticated=false;
-   activeTelegram=await waitForTelegram();if(!alive)return;prepareTelegram();
+   if(activeTelegram&&!activeTelegram.initData&&cfg.telegram)activeTelegram=await waitForTelegram();
+   if(!alive)return;prepareTelegram();
    if(activeTelegram?.initData&&cfg.telegram){const r=await api<{user:User;token:string}>('auth','POST',{mode:'telegram',initData:activeTelegram.initData});saveAuth(r.token);applyUser(r.user);authenticated=true;}
    if(!authenticated&&getToken()){try{const r=await api<{user:User}>('me');applyUser(r.user);authenticated=true;}catch(e){if(e instanceof ApiError&&e.status===401)await clearAuth();else throw e;}}
-   if(!authenticated&&cfg.telegram){activeTelegram=await waitForTelegram();if(!alive)return;prepareTelegram();if(activeTelegram?.initData){const r=await api<{user:User;token:string}>('auth','POST',{mode:'telegram',initData:activeTelegram.initData});saveAuth(r.token);applyUser(r.user);}}
   }catch(e){if(e instanceof ApiError&&e.status===401)await clearAuth();else if(alive)notify((e as Error).message);}finally{if(alive)setAuthChecking(false);}};void init();
   return()=>{alive=false;restoreTelegram();};
  },[notify]);
@@ -63,13 +92,35 @@ function PublicApp(){
   setMatchLoading(false);if(!selected||selected.kind!=='truck'){setMatches([]);setBackhaul([]);return;}let alive=true;setMatches([]);setBackhaul([]);
   if(demo){setMatches(demoListings.map(c=>matchCargo(selected,c)).filter((m):m is NonNullable<typeof m>=>!!m));return;}
   if(!user)return;setMatchLoading(true);api<{items:{cargo:Listing;detour:number}[];backhaul:Listing[]}>('matches','GET',undefined,{id:selected.id}).then(r=>{if(alive){setMatches(r.items);setBackhaul(r.backhaul);}}).catch(e=>{if(alive)notify(e.message);}).finally(()=>{if(alive)setMatchLoading(false);});return()=>{alive=false;};
- },[selected,user?.id,demo,notify]);
- useEffect(()=>{if(!selected)return;const current=[...items,...mine].find(i=>i.id===selected.id);if(current)setSelected(current);},[items,mine]);
- const select=useCallback((item:Listing)=>{setView('map');setSelected(item);setSnap(1);telegram()?.HapticFeedback?.selectionChanged();},[]);
+ },[selected?.id,user?.id,demo,notify]);
+ useEffect(()=>{
+  setDetailError('');
+  if(!selected||demo||selected.route.length)return;
+  const id=selected.id,controller=new AbortController();
+  void api<{item:Listing}>('listing','GET',undefined,{id},controller.signal)
+   .then(({item})=>{if(!controller.signal.aborted)setSelected(current=>current?.id===id?item:current);})
+   .catch(e=>{if(!controller.signal.aborted)setDetailError((e as Error).message);});
+  return()=>controller.abort();
+ },[selected?.id,detailAttempt,demo]);
+ useEffect(()=>{
+  if(!user||!selected||selected.kind!=='truck'||demo||!locationAttempt)return;
+  const id=selected.id,controller=new AbortController();
+  void api<{location:{position:Listing['position'];gps_at:string}|null}>('trip-position','GET',undefined,{id},controller.signal)
+   .then(({location})=>{
+    if(controller.signal.aborted)return;
+    setLocationState(location?{id,...location}:null);
+    if(!location)notify('Bu reysning jonli joylashuvi hozir mavjud emas.');
+   }).catch(e=>{if(!controller.signal.aborted)notify((e as Error).message);});
+  return()=>controller.abort();
+ },[selected?.id,user?.id,demo,locationAttempt,notify]);
+ const select=useCallback((item:Listing)=>{setLocationState(null);requestLocation(0);setView('map');setSelected(item);setSnap(1);telegram()?.HapticFeedback?.selectionChanged();},[]);
  const toggleSave=(id:string)=>setSaved(s=>s.includes(id)?s.filter(v=>v!==id):[...s.slice(-499),id]);
  const requireUser=(fn:()=>void)=>{if(!user){if(authChecking){notify('Telegram orqali avtomatik kirish tekshirilmoqda.');return;}setModal('auth');return;}if(!user.onboarding_complete){setView('profile');notify('Avval telefon va profilingizni tasdiqlang.');return;}fn();};
  const navigate=(v:string)=>{setMore(false);if(['trips','profile'].includes(v)&&!user){if(authChecking){notify('Telegram orqali avtomatik kirish tekshirilmoqda.');return;}setModal('auth');return;}if(user&&!user.onboarding_complete&&v!=='profile'){setView('profile');notify("Avval ro'yxatdan o'tishni yakunlang.");return;}setView(v);setSelected(null);};
- const reloadAll=()=>{void refresh();void loadMine();};
+ const reloadAll=()=>{
+  if(showMap){feedVersion.current++;feedRequest.current?.abort();feedRequest.current=null;void refresh(true);}
+  void loadMine();
+ };
  const onAuth=(u:User)=>{setUser(u);closeModal();setKind(u.role==='shipper'?'truck':'cargo');if(!u.onboarding_complete){setView('profile');notify("Telefon, ism va rolingizni tasdiqlab ro'yxatdan o'tishni yakunlang.");}else if(!u.has_password)setModal('set-password');else notify('Hisobingizga kirdingiz.');};
  const updateUser=(u:User)=>{setUser(u);if(u.onboarding_complete&&!u.has_password)setModal('set-password');};
  const logout=async()=>{try{await api('logout','POST',{});}catch{}await clearAuth();setUser(null);setMine([]);setView('map');setSelected(null);notify('Hisobdan chiqdingiz.');};
@@ -84,20 +135,35 @@ function PublicApp(){
  const filterCount=[body,payment,maxWeight,verified].filter(Boolean).length;
  const resetFilters=()=>{setFrom('');setTo('');setQuery('');setChip('all');setBody('');setPayment('');setMaxWeight('');setVerified(false);};
  const loadMore=async()=>{
-  if(loadingMore)return;setLoadingMore(true);const version=feedVersion.current,nextLimit=Math.min(1000,loadedCount.current+100);
-  try{const r=await api<{items:Listing[];hasMore:boolean}>('listings','GET',undefined,{...JSON.parse(feedKey),limit:String(nextLimit)});
-   if(version===feedVersion.current){setItems(r.items);loadedCount.current=nextLimit;setHasMore(r.hasMore&&nextLimit<1000);void cacheListings(r.items,demo,feedKey);if(r.hasMore&&nextLimit===1000)notify('Dastlabki 1000 ta e’lon ko‘rsatildi. Natijani aniqlashtirish uchun filtrlarni tanlang.');}
-  }catch(e){notify((e as Error).message);}finally{setLoadingMore(false);}
+  if(feedRequest.current||!cursor.current)return;
+  const controller=new AbortController();feedRequest.current=controller;
+  setLoadingMore(true);const version=feedVersion.current;
+  try{
+   const r=await api<FeedPage>('listings','GET',undefined,{...JSON.parse(feedKey),cursor:cursor.current},controller.signal);
+   if(version!==feedVersion.current)return;
+   setItems(current=>{
+    const ids=new Set(current.map(item=>item.id));
+    return [...current,...r.items.filter(item=>!ids.has(item.id))];
+   });
+   expandedFeed.current=true;cursor.current=r.nextCursor??null;setHasMore(!!cursor.current);
+  }catch(e){if(!controller.signal.aborted)notify((e as Error).message);}finally{
+   if(feedRequest.current===controller)feedRequest.current=null;
+   setLoadingMore(false);
+  }
  };
  const cycleSheet=()=>{if(didDrag.current){didDrag.current=false;return;}setSnap(s=>(s+1)%3);};
  const startSheetDrag=(e:ReactPointerEvent<HTMLButtonElement>)=>{drag.current=e.clientY;didDrag.current=false;e.currentTarget.setPointerCapture(e.pointerId);};
  const finishSheetDrag=(e:ReactPointerEvent<HTMLButtonElement>)=>{const delta=e.clientY-drag.current;if(Math.abs(delta)<=35)return;didDrag.current=true;setSnap(s=>Math.max(0,Math.min(2,s+(delta<0?1:-1))));};
  const onCreateAuth=(u:User)=>{setUser(u);closeModal();if(!u.onboarding_complete){setView('profile');notify('Avval telefon va rolingizni tasdiqlang.');}else setModal('create');};
- const showMap=['map','list','saved'].includes(view);
+ const location=selected&&user&&locationState?.id===selected.id?locationState:null;
+ const selectedItem=selected&&location?{...selected,position:location.position,gps_at:location.gps_at}:selected;
+ const mapItems=selectedItem
+  ?visible.some(i=>i.id===selectedItem.id)?visible.map(i=>i.id===selectedItem.id?selectedItem:i):[...visible,selectedItem]
+  :visible;
  return <div className="app-shell"><aside className="rail"><button className="brand-mark" aria-label="E-Logistika bosh sahifa" onClick={()=>navigate('map')}><img src="/icon.svg" alt="E-Logistika"/></button><nav><Nav icon={<Package/>} label="E’lonlar" active={view==='list'} onClick={()=>navigate('list')}/><Nav icon={<MapIcon/>} label="Xarita" active={view==='map'} onClick={()=>navigate('map')}/><Nav icon={<Truck/>} label="Reyslarim" active={view==='trips'} onClick={()=>navigate('trips')}/><Nav icon={<Bookmark/>} label="Saqlangan" active={view==='saved'} onClick={()=>navigate('saved')}/><Nav icon={<UserRound/>} label="Profil" active={view==='profile'} onClick={()=>navigate('profile')}/></nav><div className="rail-bottom"><button className="icon-button" aria-label={dark?'Kunduzgi rejim':'Tungi rejim'} onClick={()=>setDark(!dark)}>{dark?<Sun size={21}/>:<Moon size={21}/>}</button><button className="icon-button" aria-label="Loyiha haqida" onClick={()=>setModal('about')}><Info size={21}/></button></div></aside>
- <header className="header"><div className="wordmark"><img src="/icon.svg" alt=""/>E-<span>Logistika</span></div><span className="header-divider"/><p>Yuk va transportni birlashtiruvchi raqamli platforma</p><div className="header-actions"><span className={`connection ${offline?'offline':''}`}><i/>{offline?'Oflayn':demo?'Namuna rejimi':'Har 30 soniyada yangilanadi'}</span><button className="primary" onClick={()=>setModal('create')}><Plus size={18}/> <span>E’lon berish</span></button><button className="avatar" aria-label="Profilni ochish" onClick={()=>navigate('profile')}>{user?user.name.charAt(0):<UserRound size={21}/>}</button></div></header>
+ <header className="header"><div className="wordmark"><img src="/icon.svg" alt=""/>E-<span>Logistika</span></div><span className="header-divider"/><p>Yuk va transportni birlashtiruvchi raqamli platforma</p><div className="header-actions"><span className={`connection ${offline?'offline':''}`}><i/>{offline?'Oflayn':demo?'Namuna rejimi' :expandedFeed.current?'Qo‘shimcha sahifalar ochiq':'Har 30 soniyada yangilanadi'}</span><button className="primary" onClick={()=>setModal('create')}><Plus size={18}/> <span>E’lon berish</span></button><button className="avatar" aria-label="Profilni ochish" onClick={()=>navigate('profile')}>{user?user.name.charAt(0):<UserRound size={21}/>}</button></div></header>
  <main className={`main ${showMap?'map-view':'page-view'} ${view==='map'?'dedicated-map':'dedicated-list'}`}>
- {showMap?<>{view==='map'&&<Suspense fallback={<div className="map-loading">Xarita tayyorlanmoqda…</div>}><LogisticsMap items={selected&&!visible.some(i=>i.id===selected.id)?[...visible,selected]:visible} selected={selected} onSelect={select} dark={dark}/></Suspense>}
+ {showMap?<>{view==='map'&&<Suspense fallback={<div className="map-loading">Xarita tayyorlanmoqda…</div>}><LogisticsMap items={mapItems} selected={selectedItem} onSelect={select} dark={dark}/></Suspense>}
  <div className="map-status">{demo?<><Info size={15}/> Demo ma’lumotlar · haqiqiy e’lon emas</>:stale?<><WifiOff size={15}/> Oxirgi saqlangan e’lonlar</>:<><i className="dot green"/> O‘zbekiston bo‘ylab</>}</div>
  <section className={`search-panel snap-${snap} ${selected?'has-selection':''}`}><button className="sheet-handle" aria-label="Panel balandligini almashtirish" onClick={cycleSheet} onPointerDown={startSheetDrag} onPointerUp={finishSheetDrag}><span/></button>
  <div className="search-heading"><div><h1>{view==='saved'?'Saqlangan e’lonlar':'Yukingizga yo‘l toping'}</h1><p>{view==='saved'?'Yoqtirgan yo‘nalishlaringiz shu yerda.':'Bir yo‘nalish. Yangi imkoniyatlar.'}</p></div></div>
@@ -107,9 +173,11 @@ function PublicApp(){
  {filters&&<div className="advanced-filters"><div className="search-field"><Search size={17}/><input placeholder="Yuk yoki shahar qidirish" aria-label="Matn bo‘yicha qidirish" value={query} onChange={e=>setQuery(e.target.value)}/></div><div className="form-grid"><Field label="Kuzov"><select value={body} onChange={e=>setBody(e.target.value)}><option value="">Barchasi</option>{Object.entries(bodies).map(([k,v])=><option value={k} key={k}>{v}</option>)}</select></Field><Field label="To‘lov"><select value={payment} onChange={e=>setPayment(e.target.value)}><option value="">Barchasi</option>{Object.entries(payments).map(([k,v])=><option value={k} key={k}>{v}</option>)}</select></Field></div><Field label="Maksimal vazn / bo‘sh sig‘im (t)"><input type="number" min="0.01" max="100" step="0.1" placeholder="Cheklanmagan" value={maxWeight} onChange={e=>setMaxWeight(e.target.value)}/></Field><label className="check"><input type="checkbox" checked={verified} onChange={e=>setVerified(e.target.checked)}/> Faqat tasdiqlanganlar</label><button className="text-button" onClick={resetFilters}>Filtrlarni tozalash</button></div>}
  <div className="results-toolbar"><span><strong>{visible.length}</strong> ta {kind==='cargo'?'yuk':'mashina'}</span><select aria-label="Saralash" value={sort} onChange={e=>setSort(e.target.value)}><option value="new">Yangi e’lonlar</option><option value="price">Arzon narx</option><option value="weight">Katta vazn</option></select></div>
  {error&&<div className="feed-error"><p>{error}</p><button className="text-button" onClick={()=>void refresh()}><RefreshCw size={14}/> Qayta urinish</button></div>}
- <div className="results-list">{loading?<div className="list-loading">E’lonlar yuklanmoqda…</div>:!visible.length?<Empty icon={<Search/>} title={view==='saved'?'Saqlangan e’lon topilmadi':'Hozircha mos e’lon yo‘q'} text={view==='saved'?'Boshqa tur yoki hududni tanlang. E’londagi xatcho‘p belgisini bosib saqlang.':'Filtrlarni o‘zgartiring yoki birinchi e’lonni joylang.'}/>:visible.map(i=><ListingRow key={i.id} item={i} selected={selected?.id===i.id} onSelect={()=>select(i)} saved={saved.includes(i.id)} onSave={()=>toggleSave(i.id)}/>)}{hasMore&&<button className="secondary full" disabled={loadingMore} onClick={()=>void loadMore()}>{loadingMore?'Yuklanmoqda…':'Yana 100 ta e’lonni yuklash'}</button>}</div>
+ <div className="results-list">{loading?<div className="list-loading">E’lonlar yuklanmoqda…</div>:!visible.length?<Empty icon={<Search/>} title={view==='saved'?'Saqlangan e’lon topilmadi':'Hozircha mos e’lon yo‘q'} text={view==='saved'?'Boshqa tur yoki hududni tanlang. E’londagi xatcho‘p belgisini bosib saqlang.':'Filtrlarni o‘zgartiring yoki birinchi e’lonni joylang.'}/>:visible.map(i=><ListingRow key={i.id} item={i} selected={selected?.id===i.id} onSelect={()=>select(i)} saved={saved.includes(i.id)} onSave={()=>toggleSave(i.id)}/>)}{hasMore&&<button className="secondary full" disabled={loadingMore} onClick={()=>void loadMore()}>{loadingMore?'Yuklanmoqda…':'Yana e’lonlarni yuklash'}</button>}{expandedFeed.current&&<button className="text-button full" type="button" onClick={()=>void refresh(true)}><RefreshCw size={14}/> Ro‘yxatni yangilash</button>}</div>
  <div className="panel-footer"><ShieldCheck size={15}/><span>Hamkorni tanlang. Shartlarni kelishing.</span></div></div></section>
- {selected&&<Detail item={selected} user={user} demo={demo} saved={saved.includes(selected.id)} onSave={()=>toggleSave(selected.id)} onClose={()=>setSelected(null)} onOffer={()=>requireUser(()=>setModal('offer'))} onLogin={()=>setModal('auth')} onReport={()=>requireUser(()=>setModal('report'))} onMessage={notify} matches={matches} backhaul={backhaul} matchLoading={matchLoading} onSelect={select}/>}
+  {selected&&(!demo&&!selected.route.length
+   ?<section className="feed-error listing-detail-status" role="status"><p>{detailError||'Marshrut va e’lon tafsilotlari yuklanmoqda…'}</p>{detailError&&<button className="text-button" onClick={()=>retryDetail(n=>n+1)}><RefreshCw size={14}/> Qayta urinish</button>}<button className="text-button" onClick={()=>setSelected(null)}>Yopish</button></section>
+   :<Detail key={selected.id+':'+(user?.id||'guest')} item={selectedItem??selected} user={user} demo={demo} saved={saved.includes(selected.id)} onSave={()=>toggleSave(selected.id)} onClose={()=>setSelected(null)} onOffer={()=>requireUser(()=>setModal('offer'))} onLogin={()=>setModal('auth')} onReport={()=>requireUser(()=>setModal('report'))} onMessage={notify} matches={matches} backhaul={backhaul} matchLoading={matchLoading} onSelect={select} onLocate={selected.kind==='truck'&&user&&!demo?()=>requestLocation(n=>n+1):undefined}/>)}
  </>:user?<Dashboard key={user.id} tab={view} user={user} mine={mine} onReload={reloadAll} onCreate={()=>setModal('create')} onSelect={i=>{setView('map');select(i);}} onMessage={notify} onUser={updateUser} onLogout={()=>void logout()}/>:null}
  </main>
  <nav className="mobile-nav"><Nav icon={<Package/>} label="E’lonlar" active={view==='list'} onClick={()=>navigate('list')}/><Nav icon={<MapIcon/>} label="Xarita" active={view==='map'} onClick={()=>navigate('map')}/><button className="mobile-create" onClick={()=>setModal('create')}><Plus size={23}/><span>E’lon</span></button><Nav icon={<Truck/>} label="Reyslarim" active={view==='trips'} onClick={()=>navigate('trips')}/><Nav icon={<UserRound/>} label="Profil" active={view==='profile'} onClick={()=>setMore(!more)}/></nav>
@@ -156,7 +224,7 @@ function PublicApp(){
 }
 function Nav({icon,label,active,onClick}:{icon:ReactNode;label:string;active:boolean;onClick:()=>void}){return <button className={`nav-item ${active?'active':''}`} aria-current={active?'page':undefined} onClick={onClick}>{icon}<span>{label}</span></button>;}
 function ListingRow({item:i,selected,onSelect,saved,onSave}:{item:Listing;selected:boolean;onSelect:()=>void;saved:boolean;onSave:()=>void}){return <article className={`listing-row ${selected?'selected':''}`}><button className="listing-main" onClick={onSelect}><span className={`listing-symbol ${i.kind}`}>{i.kind==='cargo'?<Package size={23}/>:<Truck size={23}/>}</span><span className="listing-copy"><span className="listing-route">{i.origin} <span>→</span> {i.destination}</span><strong>{i.title}</strong><span className="listing-meta">{i.kind==='truck'?i.free_weight:i.weight} t {i.kind==='truck'?'bo‘sh':''}<i/> {bodies[i.body]} <i/> {payments[i.payment]}</span><span className="listing-owner">{i.verified&&<ShieldCheck size={12}/>} {roles[i.owner_role]}{i.urgent&&<b>Shoshilinch</b>}</span></span><span className="listing-price">{i.price?money(i.price):'Kelishiladi'}{i.price>0&&<small>so‘m</small>}<ChevronRight size={16}/></span></button><button className={`save-row ${saved?'saved':''}`} aria-label={saved?'Saqlanganlardan olib tashlash':'E’lonni saqlash'} onClick={onSave}><Bookmark size={15} fill={saved?'currentColor':'none'}/></button></article>;}
-function Detail({item:i,user,demo,saved,onSave,onClose,onOffer,onLogin,onReport,onMessage,matches,backhaul,matchLoading,onSelect}:{item:Listing;user:User|null;demo:boolean;saved:boolean;onSave:()=>void;onClose:()=>void;onOffer:()=>void;onLogin:()=>void;onReport:()=>void;onMessage:(s:string)=>void;matches:{cargo:Listing;detour:number}[];backhaul:Listing[];matchLoading:boolean;onSelect:(i:Listing)=>void}){
+function Detail({item:i,user,demo,saved,onSave,onClose,onOffer,onLogin,onReport,onMessage,matches,backhaul,matchLoading,onSelect,onLocate}:{item:Listing;user:User|null;demo:boolean;saved:boolean;onSave:()=>void;onClose:()=>void;onOffer:()=>void;onLogin:()=>void;onReport:()=>void;onMessage:(s:string)=>void;matches:{cargo:Listing;detour:number}[];backhaul:Listing[];matchLoading:boolean;onSelect:(i:Listing)=>void;onLocate?:()=>void}){
  const [contact,setContact]=useState(''),[busy,setBusy]=useState(false),[expanded,setExpanded]=useState(false);
  useEffect(()=>{setContact('');setExpanded(false);},[i.id]);
  const getContact=async()=>{if(demo){onMessage('Namuna e’lonida haqiqiy telefon raqami yo‘q.');return;}if(!user){onLogin();return;}setBusy(true);try{const r=await api<{phone:string}>('contact','GET',undefined,{id:i.id});if(!r.phone)onMessage('E’lon egasi telefonini hali kiritmagan.');else setContact(r.phone);}catch(e){onMessage((e as Error).message);}finally{setBusy(false);}};
@@ -166,6 +234,7 @@ function Detail({item:i,user,demo,saved,onSave,onClose,onOffer,onLogin,onReport,
  <button className="expand-detail" onClick={()=>setExpanded(!expanded)}>{expanded?'Tafsilotlarni qisqartirish':'Barcha tafsilotlar va yo‘nalish'}<ChevronRight size={16}/></button>
  <div className="detail-extra"><div className="detail-owner"><div className="avatar">{i.owner_name?.charAt(0)||'Y'}</div><div><strong>{i.owner_name||user?.name||'Foydalanuvchi'}</strong><small>{roles[i.owner_role]||'E’lon egasi'} {i.verified&&'· Tasdiqlangan'}</small></div>{i.rating&&<span className="rating"><Star size={15}/> {i.rating}</span>}</div><dl><div><dt>Jo‘nash</dt><dd>{prettyDate(i.departure)}</dd></div><div><dt>Hajm / uzunlik</dt><dd>{i.volume} m³ / {i.length} m</dd></div><div><dt>To‘lov muddati</dt><dd>{i.payment_term}</dd></div><div><dt>Yuklash</dt><dd>{{rear:'Orqadan',side:'Yondan',top:'Tepadan'}[i.loading]}</dd></div><div><dt>Masofa</dt><dd>{i.route_kind==='approximate'?'Taxminiy ':''}{i.distance_km} km</dd></div>{i.kind==='truck'&&<div><dt>GPS yangilanishi</dt><dd>{i.gps_at?prettyDate(i.gps_at):'Hali yuborilmagan'}</dd></div>}{i.plate&&<div><dt>Davlat raqami</dt><dd>{i.plate}</dd></div>}{i.body==='ref'&&<div><dt>Harorat</dt><dd>{i.temp_min} … {i.temp_max} °C</dd></div>}</dl>{i.route_kind==='approximate'&&<p className="fine notice">Bu eski e’londagi masofa taxminiy. Xaritada yo‘l marshruti qayta hisoblanadi; eski yozuvdagi masofa avtomatik o‘zgarmaydi.</p>}<RouteDetails item={i}/><p className="description">{i.description||'Qo‘shimcha tavsif kiritilmagan.'}</p>{i.kind==='truck'&&<><h3 className="subheading">Yo‘l ustidagi dogruz <span>{matches.length}</span></h3>{matchLoading?<p className="fine">Mos yuklar qidirilmoqda…</p>:!user&&!demo?<button className="text-button" onClick={onLogin}>Mos yuklarni ko‘rish uchun kiring</button>:!matches.length?<p className="fine">Hozircha sig‘im, kuzov va yo‘nalishga mos yuk yo‘q.</p>:matches.map(m=><button className="match-row" key={m.cargo.id} onClick={()=>onSelect(m.cargo)}><span><strong>{m.cargo.origin} → {m.cargo.destination}</strong><small>{m.cargo.weight} t · taxminiy +{m.detour} km</small></span><b>{money(m.cargo.price)}</b></button>)}{backhaul.length>0&&<><h3 className="subheading">Qaytish yuki nomzodlari</h3><p className="fine">Hozirgi reys tugagach, qaytish uchun yangi transport e’loni yarating. Vaqt va moslikni alohida kelishing.</p>{backhaul.map(b=><button className="match-row" key={b.id} onClick={()=>onSelect(b)}><span>{b.origin} → {b.destination}<small>{b.weight} t</small></span><b>{money(b.price)}</b></button>)}</>}</>}
  <button className="text-button muted" onClick={onReport}><Flag size={14}/> E’lon ustidan shikoyat</button></div></div>
+ {onLocate&&<button type="button" className="secondary small trip-position-action" onClick={onLocate}><LocateFixed size={16}/> Reys joylashuvi</button>}
  <div className="detail-bottom"><div className="detail-price"><small>{i.price?'Taklif narxi':'Narx'}</small><strong>{i.price?money(i.price):'Kelishiladi'} {i.price>0&&<span>so‘m</span>}</strong></div>{contact?<a className="primary" href={`tel:${contact}`}><Phone size={16}/>{contact}</a>:<button className="primary" disabled={busy} onClick={()=>void getContact()}><Phone size={16}/>{busy?'Kutilmoqda…':'Bog‘lanish'}</button>}</div>{i.owner_id!==user?.id&&<button className="offer-button" onClick={()=>{if(demo){onMessage('Namuna e’loniga taklif yuborilmaydi. Avval Neon bazasini ulang.');return;}onOffer();}}> {i.kind==='cargo'?'Transport taklif qilish':'Yuk taklif qilish'} <ChevronRight size={15}/></button>}
  </section>;
 }

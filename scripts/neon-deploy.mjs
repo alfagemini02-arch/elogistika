@@ -1,13 +1,15 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { readFile, readdir } from 'node:fs/promises';
-import { neon } from '@neondatabase/serverless';
+import { Pool } from '@neondatabase/serverless';
 
 const apiKey = process.env.NEON_API_KEY;
 const projectName = process.env.NEON_PROJECT_NAME || 'elogistika';
 const apiRoot = 'https://console.neon.tech/api/v2';
 
-if (!apiKey) {
+let connectionString = process.env.NEON_MIGRATION_DATABASE_URL;
+const cleanupOnly = process.env.NEON_CLEANUP_ONLY === 'true';
+if (!apiKey && !connectionString) {
   throw new Error(
     'NEON_API_KEY topilmadi. GitHub repository Settings > Secrets and variables > Actions ichida NEON_API_KEY secret yarating.',
   );
@@ -15,6 +17,7 @@ if (!apiKey) {
 
 async function neonApi(path, options = {}) {
   const response = await fetch(`${apiRoot}${path}`, {
+    signal: AbortSignal.timeout(15000),
     ...options,
     headers: {
       accept: 'application/json',
@@ -33,10 +36,10 @@ async function neonApi(path, options = {}) {
   return payload;
 }
 
+if (!connectionString) {
 console.log(`Neon project tekshirilmoqda: ${projectName}`);
 const projectList = await neonApi('/projects?limit=100');
 let project = (projectList.projects || []).find((item) => item.name === projectName);
-let connectionString;
 
 if (!project) {
   console.log('Neon project mavjud emas. Yangi project yaratilmoqda...');
@@ -64,6 +67,7 @@ if (!connectionString) {
   );
   connectionString = connection.uri || connection.connection_uri;
 }
+}
 
 if (!connectionString) {
   throw new Error('Neon connection string qaytarmadi. Project role va database sozlamalarini tekshiring.');
@@ -72,8 +76,11 @@ if (!connectionString) {
 // Connection string keyingi xato loglarida tasodifan ko'rinsa ham GitHub uni yashiradi.
 console.log(`::add-mask::${connectionString}`);
 
-const sql = neon(connectionString);
-await sql.query(
+const pool = new Pool({ connectionString, max: 1, connectionTimeoutMillis: 15000 });
+const client = await pool.connect();
+try {
+if (!cleanupOnly) {
+await client.query(
   `CREATE TABLE IF NOT EXISTS app_schema_migrations (
      name text PRIMARY KEY,
      checksum text NOT NULL,
@@ -93,7 +100,11 @@ if (existsSync('migrations')) {
 for (const migration of migrationFiles) {
   const source = await readFile(migration.path, 'utf8');
   const checksum = createHash('sha256').update(source).digest('hex');
-  const applied = await sql.query(
+  await client.query('BEGIN');
+  try {
+  await client.query("SET LOCAL lock_timeout = '15s'");
+  await client.query("SELECT pg_advisory_xact_lock(hashtext('elogistika-schema-migrations'))");
+  const { rows: applied } = await client.query(
     'SELECT checksum FROM app_schema_migrations WHERE name = $1',
     [migration.name],
   );
@@ -106,16 +117,42 @@ for (const migration of migrationFiles) {
       );
     }
     console.log(`O'tkazib yuborildi: ${migration.name}`);
+    await client.query('COMMIT');
     continue;
   }
 
   console.log(`Qo'llanmoqda: ${migration.name}`);
-  await sql.query(source, []);
-  await sql.query(
+  // Historical files have standalone SQL transaction wrappers. The runner
+  // owns that transaction so the migration and its checksum commit together.
+  const statements = source.replace(/^(?:BEGIN|COMMIT);[ \t]*\r?$/gm, '');
+  await client.query(statements);
+  await client.query(
     'INSERT INTO app_schema_migrations(name, checksum) VALUES ($1, $2)',
     [migration.name, checksum],
   );
+  await client.query('COMMIT');
   console.log(`Tayyor: ${migration.name}`);
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  }
 }
 
+}
+for (const [table, primaryKey, condition] of [
+  ['sessions', 'token_hash', 'expires_at < now()'],
+  ['admin_sessions', 'token_hash', 'expires_at < now()'],
+  ['rate_limits', 'key', 'reset_at < now()'],
+  ['telegram_updates', 'update_id', "processed_at < now() - interval '14 days'"],
+  ['phone_verifications', 'id', "expires_at < now() - interval '7 days'"],
+  ['password_resets', 'id', "expires_at < now() - interval '7 days'"],
+]) {
+  await client.query(`DELETE FROM ${table} WHERE ${primaryKey} IN (
+    SELECT ${primaryKey} FROM ${table} WHERE ${condition} LIMIT 1000 FOR UPDATE SKIP LOCKED
+  )`);
+}
 console.log('Neon database sxemasi yangilandi.');
+} finally {
+  client.release();
+  await pool.end();
+}

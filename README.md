@@ -37,7 +37,8 @@ E-Logistika/
 │   ├── 006_close_permissions.sql    E’lonni xavfsiz yopish
 │   ├── 007_route_capacity.sql       Yo‘l segmentlari sig‘imi
 │   ├── 008_cargo_lots_and_booking_integrity.sql  Yuk partiyalari
-│   └── 009_route_guides.sql         Qo‘lda yo‘nalish nuqtalari
+│   ├── 009_route_guides.sql         Qo‘lda yo‘nalish nuqtalari
+│   └── 010_read_performance.sql    Qidiruv va reys indekslari
 ├── schema.sql           Neon jadvallari, indekslar va tranzaksiyalar
 ├── README.md            Ushbu qo‘llanma
 ├── ARXITEKTURA.md        Ishlash prinsiplari va haqiqiy cheklovlar
@@ -75,7 +76,7 @@ Neon API key’ni `.env`, GitHub kodi yoki chatga yozmang. Uni faqat GitHub Acti
 2. PostgreSQL bazasini tanlang. Vercel funksiyangizga yaqin hudud tanlash kechikishni kamaytiradi.
 3. Neon ichidagi **SQL Editor**ni oching.
 4. Shu papkadagi **schema.sql** faylini oddiy matn muharririda oching. Ichidagi kodni **to‘liq** SQL Editor’ga nusxalang va ishga tushiring.
-5. Keyin `migrations` papkasidagi **002–008** fayllarni raqam tartibida to‘liq bajaring. Ular telefon va admin funksiyalari, bekatlar, xavfsiz yopish, marshrut sig‘imi va yuk partiyalarini yaratadi.
+5. Keyin `migrations` papkasidagi **002–010** fayllarni raqam tartibida bajaring. Mavjud bazaga faqat hali qo‘llanmagan migratsiyalarni yuboring.
 6. Fayllar jadvallar, band qilish funksiyalari, PostGIS kengaytmasi va geografik indekslarni yaratadi. Namuna e’lonlar bazaga qo‘shilmaydi.
 7. Neon’dagi **Connect** oynasidan PostgreSQL connection string’ni oling. Pooling yoqilgan ulanishni tanlashingiz mumkin. Berilgan `sslmode=require` va boshqa parametrlarni olib tashlamang.
 
@@ -112,7 +113,7 @@ GitHub’ga `.env`, haqiqiy tokenlar, `node_modules`, `dist`, `.npm-cache` yoki 
 | Root Directory | Repository ildizi (`./`) |
 | Build Command | `npm run build` |
 | Output Directory | `dist` |
-| Install Command | Standart `npm install` |
+| Install Command | `npm ci` |
 | Node.js Version | 24.x |
 
 `npm run build` Vercel serverida TypeScript tekshiruvi va frontend yig‘ilishini bajaradi. Sizning kompyuteringizda bajarilmaydi. `api/handler.ts` alohida Vercel Function sifatida xizmat qiladi.
@@ -163,7 +164,7 @@ Keyin **Deployments → oxirgi deploy → Redeploy**ni bosing. Environment Varia
 ### Vaqtinchalik sinov foydalanuvchisi
 
 1. Vercel → **Settings → Environment Variables** ichida `ENABLE_TEST_LOGIN` nomli qiymat yarating va qiymatini `true` qiling.
-2. Production deployment’ni qayta deploy qiling.
+2. Qiymatni faqat **Preview** uchun tanlang. Preview’dagi `DATABASE_URL`ni alohida Neon test branch’iga, `APP_URL`ni ochadigan Preview domeniga ulang va Preview’ni qayta deploy qiling.
 3. Oddiy kirish oynasida login sifatida `user`, parol sifatida `1111` kiriting. Hisob `Yuk egasi` roli bilan avtomatik yaratiladi.
 4. Sinov tugagach `ENABLE_TEST_LOGIN`ni o‘chiring yoki `false` qiling va yana redeploy qiling. Shundan keyin avvalgi sinov sessiyalari ham API tomonidan rad etiladi.
 
@@ -185,7 +186,7 @@ Admin panelda umumiy statistika, foydalanuvchilarni tasdiqlash yoki bloklash, se
 3. Vercel Environment Variables’ga `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_BOT_USERNAME` va `VITE_TELEGRAM_BOT_USERNAME`ni kiriting. Ikkala username bir xil va `@`siz bo‘lsin. `APP_URL` production HTTPS domen bo‘lsin.
 4. Vercel’da **Redeploy** qiling.
 5. Saytning `/admin` manzilida administrator hisobingizga kiring.
-6. Saytning birinchi `/api?action=config` so‘rovi webhook, Mini App menyusi, `/start`, `/app`, `/profile`, `/listings`, `/help` buyruqlari va bot tavsifini avtomatik sozlaydi. Admin paneldagi **Tizim sozlamalari → Botni tekshirish va ulash** tugmasi sozlamani majburan qayta tekshiradi. Token brauzerga chiqarilmaydi.
+6. Admin panelda **Tizim sozlamalari → Botni tekshirish va ulash** tugmasini bosing. U webhook, Mini App menyusi, bot buyruqlari va tavsifini sozlaydi. Bot yoki domen almashtirilganda shu amalni qaytaring.
 7. BotFather’da `/mybots` orqali botning **Main Mini App** manzilini ham shu production domeniga sozlashingiz mumkin.
 8. Bot chatini ochib `/start` yuboring. Bot so‘ragan tugma orqali telefoningizni ulashing, ism-familiyangizni yozing va interaktiv tugmadan rolingizni tanlang. Keyin bosh menyu ochiladi.
 
@@ -320,7 +321,7 @@ Hujjatlardagi pullik tariflar, 500 foydalanuvchilik marketing rejasi va daromad 
 | Demo ma’lumotlar ko‘rinmoqda | `DATABASE_URL` production muhitiga qo‘shilganini tekshiring va Redeploy qiling |
 | `APP_URL sozlanmagan` | Aniq production URL’ni kiriting va Redeploy qiling |
 | `So‘rov manbasi ruxsat etilmagan` | Brauzerdagi domen `APP_URL` bilan aynan bir xil bo‘lsin |
-| Serverda xatolik | Vercel Function Logs’ni oching; Neon’da `schema.sql` va `migrations` ichidagi `002–009` fayllar bajarilganini tekshiring |
+| Serverda xatolik | Vercel Function Logs’ni oching va Neon’da `schema.sql` hamda `002–010` migratsiyalari bajarilganini tekshiring |
 | `relation ... does not exist` | Boshqa Neon database/branch’ga ulanmadingizmi? Sxemani aynan ulangan bazada bajaring |
 | `function st_... does not exist` | `schema.sql`ning PostGIS qismini ham bajaring |
 | Build xatosi | Vercel Build Logs’dagi birinchi xato va uning atrofidagi matnni yuboring |
@@ -339,7 +340,19 @@ Xato yuborishda token, parol va `DATABASE_URL`ni yashiring. Xato matni, qaysi tu
 
 GitHub’da kerakli faylni almashtirib commit qilsangiz, Vercel avtomatik yangi deploy boshlaydi. Faqat frontend o‘zgarsa Neon SQL’ni qayta bajarish shart emas. Baza strukturasi o‘zgarsa migratsiyani alohida bajaring. Environment Variables o‘zgarsa Redeploy qiling.
 
-`package-lock.json` hali yaratilmagan: npm registriga DNS orqali ulanish amalga oshmadi. Internet ishlaydigan muhitda `npm install`, `npm test`, `npm run build`ni bajaring va yaratilgan lockfile’ni repositoryga qo‘shing. SQL sinovlari alohida bazada `tests/booking-regression.sql` orqali bajariladi.
+`package-lock.json`ni kod bilan birga GitHub’ga yuboring. GitHub Actions va Vercel kutubxonalarni `npm ci` orqali shu ro‘yxat asosida oladi. `GITHUB_YUKLASH.cmd` GitHub’da bor, lokal nusxada yo‘q fayllarni saqlaydi.
+
+### Production deploy tartibi
+
+1. GitHub Actions Secrets’da `NEON_MIGRATION_DATABASE_URL` sifatida kerakli Neon branch’ning migratsiya ulanishini bering. Avvaldan ishlatilgan `NEON_API_KEY` usuli ham ishlaydi. Vercel ilovasi uchun shu bazaga cheklangan vakolatli pooled ulanishni alohida sozlash mumkin.
+2. Production avtomatik deployini migratsiyadan keyinga o‘tkazish uchun GitHub Actions Secrets’ga `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`ni kiriting va Actions Variables’da `VERCEL_DEPLOY_AFTER_MIGRATION=true` yarating. Vercel Git integratsiyasida `main` uchun parallel avtomatik production deployni o‘chiring. Preview’ni Git orqali yaratish mumkin.
+3. **Verify application → Neon database → Vercel deploy** natijalarini tekshiring. `/api?action=health` asosiy sxemani tekshiradi. Vercel logida sekin yoki 5xx javoblar uchun so‘rov vaqti va javob hajmi yoziladi.
+
+### E’lon yaratish
+
+1. **Yo‘nalish.** Yuk yoki transportni tanlang. Nomi, jo‘nash vaqti, boshlanish va manzilni kiriting. Zarur bo‘lsa oraliq bekat yoki yo‘lni burish nuqtasini qo‘shing.
+2. **Yuk yoki transport.** Vazn, hajm, uzunlik, kuzov va transport turini tekshiring. Sovutkich uchun harorat oralig‘ini kiriting. Yuk partiyalari, yuklash usuli, davlat raqami va qo‘shimcha yuk tanlovi zaruratga qarab ishlatiladi.
+3. **To‘lov va tekshirish.** Yo‘nalish, masofa va profil telefonini tekshiring. To‘lov turi va muddatini belgilang. Kelishiladigan narxni bo‘sh qoldirish mumkin. Izoh va shoshilinchlik ixtiyoriy.
 
 ## Rasmiy manbalar
 

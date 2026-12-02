@@ -1,0 +1,11 @@
+BEGIN;
+CREATE INDEX IF NOT EXISTS listings_feed_cursor ON listings(kind,created_at DESC,id DESC) WHERE status='active';
+CREATE INDEX IF NOT EXISTS listings_dogruz_departure ON listings(departure) WHERE kind='cargo' AND status='active' AND dogruz;
+CREATE INDEX IF NOT EXISTS bookings_cargo_all ON bookings(cargo_id);
+CREATE INDEX IF NOT EXISTS events_booking ON events(booking_id);
+CREATE INDEX IF NOT EXISTS reports_listing ON reports(listing_id);
+CREATE INDEX IF NOT EXISTS reports_author ON reports(author_id);
+CREATE INDEX IF NOT EXISTS telegram_states_challenge ON telegram_states(challenge_id);
+CREATE INDEX IF NOT EXISTS telegram_updates_processed ON telegram_updates(processed_at);
+CREATE INDEX IF NOT EXISTS users_tracking_trip ON users(tracking_trip) WHERE tracking_trip IS NOT NULL;
+COMMIT;

@@ -313,7 +313,8 @@ try {
     $ChangedFiles = @($LocalFiles | Where-Object {
         -not $RemoteFiles.ContainsKey($_.Path) -or $RemoteFiles[$_.Path] -ne $_.Sha
     })
-    $DeletedPaths = @($RemoteFiles.Keys | Where-Object { -not $LocalFilesByPath.ContainsKey($_) })
+    # Keep remote-only files by default. A source ZIP may omit files on GitHub.
+    $DeletedPaths = @()
 
     if ($ChangedFiles.Count -eq 0 -and $DeletedPaths.Count -eq 0) {
         Write-Host ''
