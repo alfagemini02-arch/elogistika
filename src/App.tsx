@@ -14,7 +14,7 @@ type ModalName='auth'|'create'|'offer'|'report'|'about'|'set-password'|null;
 export default function App(){return window.location.pathname.replace(/\/+$/,'')==='/admin'?<AdminPortal/>:<PublicApp/>;}
 function PublicApp(){
  const [items,setItems]=useState<Listing[]>([]),[mine,setMine]=useState<Listing[]>([]),[user,setUser]=useState<User|null>(null),[selected,setSelected]=useState<Listing|null>(null);
- const [demo,setDemo]=useState(false),[loading,setLoading]=useState(true),[authChecking,setAuthChecking]=useState(true),[error,setError]=useState(''),[toast,setToast]=useState(''),[offline,setOffline]=useState(!navigator.onLine),[stale,setStale]=useState(false);
+ const [demo,setDemo]=useState(false),[testLoginEnabled,setTestLoginEnabled]=useState(false),[loading,setLoading]=useState(true),[authChecking,setAuthChecking]=useState(true),[error,setError]=useState(''),[toast,setToast]=useState(''),[offline,setOffline]=useState(!navigator.onLine),[stale,setStale]=useState(false);
  const [view,setView]=useState('map'),[modal,setModal]=useState<ModalName>(null),[kind,setKind]=useState<'cargo'|'truck'>('cargo'),[from,setFrom]=useState(''),[to,setTo]=useState(''),[query,setQuery]=useState('');
  const [chip,setChip]=useState('all'),[filters,setFilters]=useState(false),[body,setBody]=useState(''),[payment,setPayment]=useState(''),[maxWeight,setMaxWeight]=useState(''),[verified,setVerified]=useState(false),[sort,setSort]=useState('new');
  const [dark,setDark]=useState(()=>localStorage.getItem('yolyuk-theme')==='dark'),[saved,setSaved]=useState<string[]>(()=>{try{return (JSON.parse(localStorage.getItem('yolyuk-saved')||'[]') as unknown[]).filter((id):id is string=>typeof id==='string'&&/^[0-9a-f-]{36}$/i.test(id)).slice(0,500);}catch{return [];}}),[snap,setSnap]=useState(1),[more,setMore]=useState(false);
@@ -41,8 +41,8 @@ function PublicApp(){
   const waitForTelegram=async()=>{for(let attempt=0;attempt<20;attempt++){const current=telegram();if(current?.initData)return current;await new Promise(resolve=>setTimeout(resolve,100));}return telegram();};
   const applyUser=(next:User)=>{if(!alive)return;setUser(next);setKind(next.role==='shipper'?'truck':'cargo');if(!next.onboarding_complete)setView('profile');if(!next.onboarding_complete)notify("Telegram profilingiz aniqlandi. Telefon, ism va rolingizni tasdiqlab ro'yxatdan o'tishni yakunlang.");else if(!next.has_password)setModal('set-password');};
   const init=async()=>{try{
-   const cfg=await api<{demo:boolean;telegram:boolean;botReady?:boolean;botError?:string}>('config');
-   if(alive){setDemo(cfg.demo);if(cfg.telegram&&!cfg.botReady)notify(cfg.botError||'Telegram token topildi, lekin webhook avtomatik ulanmagan. Vercel bot sozlamalarini tekshiring.');}
+   const cfg=await api<{demo:boolean;telegram:boolean;botReady?:boolean;botError?:string;testLoginEnabled?:boolean}>('config');
+   if(alive){setDemo(cfg.demo);setTestLoginEnabled(!!cfg.testLoginEnabled);if(cfg.telegram&&!cfg.botReady)notify(cfg.botError||'Telegram token topildi, lekin webhook avtomatik ulanmagan. Vercel bot sozlamalarini tekshiring.');}
    let authenticated=false;
    activeTelegram=await waitForTelegram();if(!alive)return;prepareTelegram();
    if(activeTelegram?.initData&&cfg.telegram){const r=await api<{user:User;token:string}>('auth','POST',{mode:'telegram',initData:activeTelegram.initData});saveAuth(r.token);applyUser(r.user);authenticated=true;}
@@ -129,10 +129,10 @@ function PublicApp(){
    wide={modal==='create'}
    dismissible={modal!=='set-password'}
   >
-   {modal==='auth'&&<AuthForm onAuth={onAuth} demo={demo}/>} 
+   {modal==='auth'&&<AuthForm onAuth={onAuth} demo={demo} testLoginEnabled={testLoginEnabled}/>} 
    {modal==='create'&&(user||demo
     ?<ListingForm user={user} demo={demo} onCreated={()=>{closeModal();reloadAll();notify("E’loningiz joylandi.");}}/>
-    :<AuthForm demo={demo} onAuth={onCreateAuth}/>
+    :<AuthForm demo={demo} testLoginEnabled={testLoginEnabled} onAuth={onCreateAuth}/>
    )}
    {modal==='offer'&&selected&&<OfferForm selected={selected} mine={mine} onDone={()=>{closeModal();reloadAll();notify("Taklif yuborildi. Javobni Reyslarim bo’limida kuzating.");}}/>}
    {modal==='report'&&selected&&<ReportForm item={selected} onDone={()=>{closeModal();notify('Shikoyat administratorga yuborildi.');}}/>}

@@ -31,7 +31,13 @@ E-Logistika/
 │   └── neon-deploy.mjs  Neon project va migratsiyalar avtomatikasi
 ├── migrations/
 │   ├── 002_telegram_phone_auth.sql  Telefon/Telegram autentifikatsiyasi
-│   └── 003_telegram_role_state.sql  Botdagi interaktiv rol qadami
+│   ├── 003_telegram_role_state.sql  Botdagi interaktiv rol qadami
+│   ├── 004_access_and_admin.sql     Parol tiklash va admin panel
+│   ├── 005_listing_stops.sql        Ko‘p bekatli e’lonlar
+│   ├── 006_close_permissions.sql    E’lonni xavfsiz yopish
+│   ├── 007_route_capacity.sql       Yo‘l segmentlari sig‘imi
+│   ├── 008_cargo_lots_and_booking_integrity.sql  Yuk partiyalari
+│   └── 009_route_guides.sql         Qo‘lda yo‘nalish nuqtalari
 ├── schema.sql           Neon jadvallari, indekslar va tranzaksiyalar
 ├── README.md            Ushbu qo‘llanma
 ├── ARXITEKTURA.md        Ishlash prinsiplari va haqiqiy cheklovlar
@@ -44,7 +50,7 @@ E-Logistika/
 └── vercel.json
 ```
 
-Ichma-ich papkalar yo‘q. Bitta frontend, bitta serverless API, bitta Neon bazasi ishlatiladi. Alohida Docker, Redis, VPS yoki doimiy Node server kerak emas.
+Loyiha bitta frontend, bitta serverless API va bitta Neon bazasidan iborat. Alohida Docker, Redis, VPS yoki doimiy Node server kerak emas.
 
 ## 2. Neon bazasini yarating
 
@@ -150,8 +156,18 @@ Keyin **Deployments → oxirgi deploy → Redeploy**ni bosing. Environment Varia
 | `VITE_TELEGRAM_BOT_USERNAME` | Telegram uchun | Botning `@`siz username’i, masalan `elogistika_bot` |
 | `VITE_YANDEX_MAPS_API_KEY` | Xarita uchun shart | Yandex Maps JavaScript API 3.0 kaliti; HTTP Referer bilan production domenga cheklang |
 | `YANDEX_GEOCODER_API_KEY` | Manzil qidiruvi uchun | Yandex HTTP Geocoder kaliti; `VITE_` qo‘shilmaydi |
+| `ENABLE_TEST_LOGIN` | Faqat vaqtinchalik sinov uchun | `true` bo‘lsa `user / 1111` oddiy yuk egasi hisobi ishlaydi; sinovdan keyin o‘chiring |
 
 **`VITE_` bilan boshlangan qiymatlar brauzerga ochiq yuboriladi.** `DATABASE_URL`, bot tokeni yoki webhook secret nomiga hech qachon `VITE_` qo‘shmang. Yandex JavaScript API kaliti brauzerda ishlashi uchun ochiq bo‘ladi, shu sabab uni Yandex kabinetida HTTP Referer bo‘yicha faqat production domeningizga cheklang.
+
+### Vaqtinchalik sinov foydalanuvchisi
+
+1. Vercel → **Settings → Environment Variables** ichida `ENABLE_TEST_LOGIN` nomli qiymat yarating va qiymatini `true` qiling.
+2. Production deployment’ni qayta deploy qiling.
+3. Oddiy kirish oynasida login sifatida `user`, parol sifatida `1111` kiriting. Hisob `Yuk egasi` roli bilan avtomatik yaratiladi.
+4. Sinov tugagach `ENABLE_TEST_LOGIN`ni o‘chiring yoki `false` qiling va yana redeploy qiling. Shundan keyin avvalgi sinov sessiyalari ham API tomonidan rad etiladi.
+
+Bu to‘rt xonali parol faqat vaqtinchalik sinov yo‘li uchun. Uni doimiy production kirishi sifatida ochiq qoldirmang.
 
 ## 5. Birinchi administrator
 
@@ -304,7 +320,7 @@ Hujjatlardagi pullik tariflar, 500 foydalanuvchilik marketing rejasi va daromad 
 | Demo ma’lumotlar ko‘rinmoqda | `DATABASE_URL` production muhitiga qo‘shilganini tekshiring va Redeploy qiling |
 | `APP_URL sozlanmagan` | Aniq production URL’ni kiriting va Redeploy qiling |
 | `So‘rov manbasi ruxsat etilmagan` | Brauzerdagi domen `APP_URL` bilan aynan bir xil bo‘lsin |
-| Serverda xatolik | Vercel Function Logs’ni oching; Neon’da `schema.sql`, `002_telegram_phone_auth.sql` va `003_telegram_role_state.sql` bajarilganini tekshiring |
+| Serverda xatolik | Vercel Function Logs’ni oching; Neon’da `schema.sql` va `migrations` ichidagi `002–009` fayllar bajarilganini tekshiring |
 | `relation ... does not exist` | Boshqa Neon database/branch’ga ulanmadingizmi? Sxemani aynan ulangan bazada bajaring |
 | `function st_... does not exist` | `schema.sql`ning PostGIS qismini ham bajaring |
 | Build xatosi | Vercel Build Logs’dagi birinchi xato va uning atrofidagi matnni yuboring |
@@ -315,7 +331,7 @@ Hujjatlardagi pullik tariflar, 500 foydalanuvchilik marketing rejasi va daromad 
 | Yo'nalish chizilmaydi | Kamida ikkita alohida bekat belgilang; xarita ko'rinmasa `VITE_YANDEX_MAPS_API_KEY` va domen cheklovini tekshiring |
 | `YANDEX_GEOCODER_API_KEY` | Manzil qidiruvi uchun | Yandex HTTP Geocoder kaliti; `VITE_` qo‘shilmaydi |
 | Dogruz topilmaydi | Sig‘im, uzunlik, kuzov, loading, payment, harorat, 24 soatlik vaqt oralig‘i, 15 km koridor va yo‘nalish tartibini tekshiring |
-| Parol unutilgan | Avtomatik tiklash yo‘q; tasdiqlangan egaga yordam berish uchun alohida tiklash integratsiyasi kerak |
+| Parol unutilgan | Kirish oynasidagi “Parolni unutdingizmi?” orqali Telegram botga yuborilgan 6 xonali koddan foydalaning |
 
 Xato yuborishda token, parol va `DATABASE_URL`ni yashiring. Xato matni, qaysi tugma bosilgani va Vercel build yoki function logi kifoya.
 

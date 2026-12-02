@@ -14,6 +14,9 @@ const strongPasswordSchema=passwordSchema.regex(/[A-Za-z]/,'Parolda kamida bitta
 const adminUsernameSchema=z.string().trim().toLowerCase().regex(/^[a-z0-9._-]{3,40}$/,'Admin login 3–40 ta lotin harfi, raqam yoki . _ - belgisidan iborat bo‘lsin.');
 const nameSchema=z.string().trim().min(2).max(80);
 const verificationCodeSchema=z.string().regex(/^\d{6}$/);
+const loginSchema=z.string().trim().min(3).max(40);
+const testLoginEnabled=()=>process.env.ENABLE_TEST_LOGIN==='true';
+const TEST_LOGIN='user',TEST_PASSWORD='1111',TEST_PHONE='+998000000001';
 const scrypt=promisify(scryptCallback);
 const digest=(value:string)=>createHash('sha256').update(value).digest('hex');
 async function hashPassword(password:string){const salt=randomBytes(16).toString('hex'),hash=await scrypt(password,salt,64) as Buffer;return `${salt}:${hash.toString('hex')}`;}
@@ -51,7 +54,7 @@ const uid=(v:unknown)=>z.uuid().parse(v);
 const numberFields=['weight','volume','length','free_weight','free_volume','free_length','price','distance_km','rating'];
 function listing(row:Record<string,unknown>):Listing {const copy={...row}; delete copy.pickup_geom;delete copy.dropoff_geom;delete copy.route_geom;for(const key of numberFields)if(copy[key]!=null)copy[key]=Number(copy[key]);return copy as unknown as Listing;}
 function publicUser(u:Record<string,unknown>):User {return {id:String(u.id),name:String(u.name),phone:String(u.phone||''),phone_verified:!!u.phone_verified_at,onboarding_complete:!!u.onboarding_complete,has_password:!!u.password_hash,role:u.role as User['role'],verified:!!u.verified,admin:!!u.admin,telegram_id:u.telegram_id?String(u.telegram_id):undefined,telegram_username:u.telegram_username?String(u.telegram_username):undefined,tracking_trip:u.tracking_trip as string|null};}
-async function actor(req:IncomingMessage,sql:DB){const token=req.headers.authorization?.replace(/^Bearer /,'');if(!token||token.length>200)fail(401,'Davom etish uchun hisobingizga kiring.');const rows=await sql`SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=${digest(token!)} AND s.expires_at>now() AND NOT u.suspended`;if(!rows.length)fail(401,'Sessiya tugagan. Qaytadan kiring.');return publicUser(rows[0]);}
+async function actor(req:IncomingMessage,sql:DB){const token=req.headers.authorization?.replace(/^Bearer /,'');if(!token||token.length>200)fail(401,'Davom etish uchun hisobingizga kiring.');const rows=await sql`SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=${digest(token!)} AND s.expires_at>now() AND NOT u.suspended`;if(!rows.length)fail(401,'Sessiya tugagan. Qaytadan kiring.');if(rows[0].phone===TEST_PHONE&&!testLoginEnabled())fail(401,'Sinov hisobi o‘chirilgan. Oddiy hisob bilan kiring.');return publicUser(rows[0]);}
 async function adminActor(req:IncomingMessage,sql:DB){const raw=req.headers['x-admin-token'],token=Array.isArray(raw)?raw[0]:raw;if(!token||token.length>200)fail(401,'Admin sessiyasiga kiring.');const rows=await sql`SELECT a.* FROM admin_sessions s JOIN admin_accounts a ON a.id=s.admin_id WHERE s.token_hash=${digest(token!)} AND s.expires_at>now() AND NOT a.disabled`;if(!rows.length)fail(401,'Admin sessiyasi tugagan. Qaytadan kiring.');return {id:String(rows[0].id),username:String(rows[0].username),name:String(rows[0].name),super_admin:!!rows[0].super_admin} satisfies AdminActor;}
 function adminAudit(sql:DB,admin:AdminActor,action:string,targetType:string,targetId?:string,details:Record<string,unknown>={}){return sql`INSERT INTO admin_audit(admin_id,action,target_type,target_id,details) VALUES(${admin.id},${action},${targetType},${targetId||null},${JSON.stringify(details)}::jsonb)`;}
 function safeEqualText(a:string,b:string){const ah=Buffer.from(digest(a),'hex'),bh=Buffer.from(digest(b),'hex');return timingSafeEqual(ah,bh);}
@@ -128,7 +131,7 @@ export async function handler(req:IncomingMessage & {body?:unknown},res:ServerRe
  const reply=(data:unknown,status=200)=>{res.statusCode=status;res.end(JSON.stringify(data));};
  try {
   if(!['GET','POST','PATCH','DELETE'].includes(method))fail(405,'Usul qo‘llanmaydi.');
-   if(action==='config'&&method==='GET'){let botReady=false,botError='';if(process.env.TELEGRAM_BOT_TOKEN){try{await configureTelegramBot();botReady=true;}catch(error){botError='Telegram bot ulanmagan. Administrator bot sozlamalarini tekshirishi kerak.';console.error('Telegram auto-setup failed',{message:(error as Error).message});}}return reply({demo:!process.env.DATABASE_URL,telegram:!!process.env.TELEGRAM_BOT_TOKEN,botReady,botError,botUsername:(process.env.TELEGRAM_BOT_USERNAME||process.env.VITE_TELEGRAM_BOT_USERNAME||'').replace(/^@/,''),geocoding:!!process.env.YANDEX_GEOCODER_API_KEY});}
+   if(action==='config'&&method==='GET'){let botReady=false,botError='';if(process.env.TELEGRAM_BOT_TOKEN){try{await configureTelegramBot();botReady=true;}catch(error){botError='Telegram bot ulanmagan. Administrator bot sozlamalarini tekshirishi kerak.';console.error('Telegram auto-setup failed',{message:(error as Error).message});}}return reply({demo:!process.env.DATABASE_URL,telegram:!!process.env.TELEGRAM_BOT_TOKEN,botReady,botError,botUsername:(process.env.TELEGRAM_BOT_USERNAME||process.env.VITE_TELEGRAM_BOT_USERNAME||'').replace(/^@/,''),geocoding:!!process.env.YANDEX_GEOCODER_API_KEY,testLoginEnabled:testLoginEnabled()});}
   if(action==='listings'&&method==='GET'&&!process.env.DATABASE_URL)return reply({items:demoListings,demo:true,hasMore:false});
   const sql=database();
   await ensureAuthSchema(sql);
@@ -140,7 +143,7 @@ export async function handler(req:IncomingMessage & {body?:unknown},res:ServerRe
    if(!req.headers['content-type']?.startsWith('application/json'))fail(415,'JSON talab qilinadi.');
   }
    if(action==='auth'&&method==='POST'){
-     const b=z.object({mode:z.enum(['login','register-start','register-verify','reset-start','reset-complete','telegram']),phone:phoneSchema.optional(),password:passwordSchema.optional(),name:nameSchema.optional(),challengeId:z.uuid().optional(),code:verificationCodeSchema.optional(),initData:z.string().max(8192).optional()}).parse(await readBody(req));
+     const b=z.object({mode:z.enum(['login','register-start','register-verify','reset-start','reset-complete','telegram']),login:loginSchema.optional(),phone:phoneSchema.optional(),password:z.string().min(4).max(128).optional(),name:nameSchema.optional(),challengeId:z.uuid().optional(),code:verificationCodeSchema.optional(),initData:z.string().max(8192).optional()}).parse(await readBody(req));
    const ip=process.env.VERCEL?String(req.headers['x-vercel-forwarded-for']||req.socket.remoteAddress):String(req.socket.remoteAddress);
    await limit(sql,'auth-ip:'+digest(ip),20,900);
    if(b.mode==='telegram'){
@@ -166,7 +169,13 @@ export async function handler(req:IncomingMessage & {body?:unknown},res:ServerRe
     if(b.mode==='register-verify'){
       const challengeId=z.uuid().parse(b.challengeId),code=verificationCodeSchema.parse(b.code);const codeHash=digest(`${challengeId}:${code}`);const rows=await sql`WITH verified AS (UPDATE phone_verifications SET used_at=now(),attempts=attempts+1 WHERE id=${challengeId} AND code_hash=${codeHash} AND used_at IS NULL AND expires_at>now() AND code_expires_at>now() AND attempts<5 RETURNING *), created AS (INSERT INTO users(phone,password_hash,name,telegram_id,phone_verified_at,onboarding_complete) SELECT phone,password_hash,name,telegram_id,now(),false FROM verified ON CONFLICT DO NOTHING RETURNING *) SELECT * FROM created`;if(!rows.length){await sql`UPDATE phone_verifications SET attempts=attempts+1 WHERE id=${challengeId} AND used_at IS NULL`;fail(400,'Kod noto‘g‘ri, eskirgan yoki telefon allaqachon ro‘yxatdan o‘tgan.');}await sql`DELETE FROM telegram_states WHERE challenge_id=${challengeId}`;return reply(await session(sql,rows[0]),201);
     }
-     const phone=phoneSchema.parse(b.phone),password=passwordSchema.parse(b.password);await limit(sql,'auth-phone:'+digest(phone),10,900);const rows=await sql`SELECT * FROM users WHERE phone=${phone}`;
+      const credential=loginSchema.parse(b.login||b.phone),rawPassword=z.string().min(4).max(128).parse(b.password);
+      if(testLoginEnabled()&&credential.toLowerCase()===TEST_LOGIN){
+       await limit(sql,'auth-test:'+digest(ip),10,900);if(!safeEqualText(rawPassword,TEST_PASSWORD))fail(401,'Login yoki parol noto‘g‘ri.');
+       const passwordHash=await hashPassword(TEST_PASSWORD),rows=await sql`INSERT INTO users(phone,password_hash,name,role,phone_verified_at,onboarding_complete,verified,admin) VALUES(${TEST_PHONE},${passwordHash},'Sinov foydalanuvchi','shipper',now(),true,false,false) ON CONFLICT(phone) WHERE phone<>'' DO UPDATE SET password_hash=EXCLUDED.password_hash,name=EXCLUDED.name,role='shipper',phone_verified_at=COALESCE(users.phone_verified_at,now()),onboarding_complete=true,admin=false RETURNING *`;
+       return reply(await session(sql,rows[0]));
+      }
+      const phone=phoneSchema.parse(credential),password=passwordSchema.parse(rawPassword);await limit(sql,'auth-phone:'+digest(phone),10,900);const rows=await sql`SELECT * FROM users WHERE phone=${phone}`;
    const stored=rows[0]?.password_hash||'00000000000000000000000000000000:'+ '00'.repeat(64);
      if(!await verifyPassword(password,stored)||!rows.length)fail(401,'Telefon yoki parol noto‘g‘ri.');if(!rows[0].phone_verified_at)fail(403,'Telefon Telegram orqali tasdiqlanmagan.');return reply(await session(sql,rows[0]));
   }
@@ -175,8 +184,8 @@ export async function handler(req:IncomingMessage & {body?:unknown},res:ServerRe
    const offset=z.coerce.number().int().min(0).max(10000).parse(url.searchParams.get('offset')||0);
    const search=String(url.searchParams.get('query')||'').slice(0,120),body=String(url.searchParams.get('body')||''),payment=String(url.searchParams.get('payment')||''),chip=String(url.searchParams.get('chip')||''),sort=String(url.searchParams.get('sort')||'new');
    const maxWeight=z.coerce.number().min(0).max(100).parse(url.searchParams.get('maxWeight')||0),verified=url.searchParams.get('verified')==='true';
-   const saved=url.searchParams.get('saved');
-   const savedIds=saved?z.array(z.uuid()).max(500).parse(JSON.parse(saved)):[];
+    const saved=url.searchParams.get('saved');let savedIds:string[]=[];
+    if(saved){try{savedIds=z.array(z.uuid()).max(500).parse(JSON.parse(saved));}catch{fail(400,'Saqlangan e’lonlar filtri noto‘g‘ri.');}}
    const limitCount=z.coerce.number().int().min(1).max(1000).parse(url.searchParams.get('limit')||100);
    const rows=await sql`SELECT l.*,u.name owner_name,u.role owner_role,u.verified,(SELECT round(avg(r.rating),1) FROM reviews r WHERE r.target_id=u.id) rating FROM listings l JOIN users u ON u.id=l.owner_id WHERE l.status='active' AND l.expires_at>now() AND NOT u.suspended AND (${kind}::text IS NULL OR l.kind=${kind}) AND (${from}='' OR l.origin ILIKE ${'%'+from+'%'}) AND (${to}='' OR l.destination ILIKE ${'%'+to+'%'}) AND (${search}='' OR l.title ILIKE ${'%'+search+'%'} OR l.origin ILIKE ${'%'+search+'%'} OR l.destination ILIKE ${'%'+search+'%'})
  AND (${body}='' OR l.body=${body}) AND (${payment}='' OR l.payment=${payment})
