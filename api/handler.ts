@@ -157,7 +157,7 @@ async function osrmRoutes(points:Point[]):Promise<RoadRoute[]>{
  url.search=new URLSearchParams({alternatives:points.length===2?'3':'false',steps:'false',overview:'full',geometries:'geojson',radiuses:points.map(()=>'1000').join(';')}).toString();
  let response:Response;
  try{response=await fetch(url,{signal:AbortSignal.timeout(18000),redirect:'error'});}
- catch{ return fail(502,'Marshrut xizmati javob bermadi. Qayta hisoblang yoki Yandex usulini tanlang.'); }
+ catch{ return fail(502,'Marshrut xizmati javob bermadi. Birozdan so‘ng qayta hisoblang.'); }
  if(!response.ok)fail(502,'Marshrut xizmati vaqtincha ishlamayapti. Qayta urinib ko‘ring.');
  if(!response.body)fail(502,'Marshrut xizmati bo‘sh javob qaytardi.');
  const reader=response.body!.getReader(),chunks:Uint8Array[]=[];let total=0;

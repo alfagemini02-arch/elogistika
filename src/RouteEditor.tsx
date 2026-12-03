@@ -7,7 +7,6 @@ import { routeKey } from './listingDraft';
 import { cities, distance, pointSchema, routePointsFromStops, type Point, type RouteGuide, type Stop } from './domain';
 export type { Stop } from './domain';
 
-import { buildRoadRoute, roadWaypoints } from './yandexRoute';
 import { type RoadRoute } from './roadRoute';
 type RoutePreview=RoadRoute;
 type EditMode='stops'|'guides';
@@ -18,16 +17,13 @@ type Props={
  onGuidesChange:(guides:RouteGuide[])=>void;
  demo?:boolean;
  initialRoute?:RoadRoute;
- initialProvider?:'osrm'|'yandex';
- onProviderChange?:(provider:'osrm'|'yandex')=>void;
  onReadyChange?:(ready:string|null,route?:RoadRoute)=>void;
 };
 
-export default function RouteEditor({stops,onChange,guides,onGuidesChange,demo=false,initialRoute,initialProvider,onProviderChange,onReadyChange}:Props){
+export default function RouteEditor({stops,onChange,guides,onGuidesChange,demo=false,initialRoute,onReadyChange}:Props){
  const [active,setActive]=useState(0),[query,setQuery]=useState(''),[results,setResults]=useState<Stop[]>([]);
  const [error,setError]=useState(''),[busy,setBusy]=useState(false);
  const [routing,setRouting]=useState(false),[routeAttempt,setRouteAttempt]=useState(0);
- const [provider,setProvider]=useState<'osrm'|'yandex'>(initialProvider||(demo?'yandex':'osrm'));
  const selectedRouteId=useRef(initialRoute?.route_id);
  const [choices,setChoices]=useState<RoadRoute[]>([]);
  const lastDrag=useRef(0);
@@ -119,9 +115,7 @@ export default function RouteEditor({stops,onChange,guides,onGuidesChange,demo=f
    return;
   }
   const timer=setTimeout(()=>{
-   const request=provider==='osrm'
-    ?api<{routes:RoadRoute[]}>('routes','POST',{points},{},controller.signal).then(result=>result.routes)
-    :buildRoadRoute(String(import.meta.env.VITE_YANDEX_MAPS_API_KEY||'').trim(),guides.length?roadWaypoints(stops,guides):points).then(route=>[route]);
+   const request=api<{routes:RoadRoute[]}>('routes','POST',{points},{},controller.signal).then(result=>result.routes);
    request.then(routes=>{
     if(!alive||currentKey.current!==pointKey)return;
     const result=routes.find(route=>route.route_id&&route.route_id===selectedRouteId.current)||routes[0];
@@ -133,7 +127,7 @@ export default function RouteEditor({stops,onChange,guides,onGuidesChange,demo=f
    .finally(()=>{if(alive)setRouting(false);});
   },350);
   return()=>{alive=false;clearTimeout(timer);controller.abort();};
- },[pointKey,routeAttempt,provider]);
+ },[pointKey,routeAttempt]);
  useEffect(()=>{if(active>=stops.length)setActive(Math.max(0,stops.length-1));if(guideSegment>=stops.length-1)setGuideSegment(Math.max(0,stops.length-2));},[stops.length]);
  useEffect(()=>{
   if(!ready||!map.current||!sdk.current)return;
@@ -190,7 +184,6 @@ export default function RouteEditor({stops,onChange,guides,onGuidesChange,demo=f
 
  return <section className="route-editor">
   <div className="route-editor-intro"><Route/><div><strong>Avtomobil marshruti</strong><p>A — jo‘nash, B — manzil. Nuqtalarni xaritada belgilang yoki sudrab ko‘chiring. Tanlangan yo‘l ko‘k rangda ko‘rinadi.</p></div></div>
-  <label className="field"><span>Marshrutni hisoblash</span><select value={provider} onChange={e=>{const next=e.target.value as 'osrm'|'yandex';fitted.current=false;setProvider(next);onProviderChange?.(next);}}><option value="osrm" disabled={demo}>OSRM · yo‘l variantlari</option><option value="yandex">Yandex · avtomobil yo‘li</option></select></label>
   <div className="route-edit-switch"><button type="button" className={mode==='stops'?'active':''} onClick={()=>{setMode('stops');setEditingGuide(null);}}><MapPin/> Bekatlar</button><button type="button" className={mode==='guides'?'active':''} onClick={()=>startGuideMode()}><Waypoints/> Yo‘lni o‘zgartirish</button></div>
   {mode==='stops'?<>
    <div className="route-stop-list">{stops.map((stop,index)=><Fragment key={index}>
