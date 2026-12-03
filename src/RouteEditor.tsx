@@ -4,7 +4,7 @@ import { api } from './client';
 import { routeBounds } from './yandex';
 import { loadYandexMaps, markerContent, type YandexApi } from './yandex';
 import { routeKey } from './listingDraft';
-import { cities, distance, pointSchema, routePointsFromStops, type Point, type RouteGuide, type Stop } from './domain';
+import { cities, distance, pointSchema, routePointsFromStops, insertRouteGuide, reorderRouteGuides, type Point, type RouteGuide, type Stop } from './domain';
 export type { Stop } from './domain';
 
 import { type RoadRoute } from './roadRoute';
@@ -53,7 +53,7 @@ export default function RouteEditor({stops,onChange,guides,onGuidesChange,demo=f
   if(current.mode==='guides'){
    if(current.editingGuide==null&&current.guides.length>=5){setError("Yo‘lni burish uchun 5 tagacha nuqta qo‘shish mumkin.");return;}
    const next=current.editingGuide==null
-    ?[...current.guides,{point,segment:current.guideSegment}]
+    ?insertRouteGuide(current.stops,current.guides,{point,segment:current.guideSegment})
     :current.guides.map((guide,i)=>i===current.editingGuide?{point,segment:current.guideSegment}:guide);
    const routePoints=routePointsFromStops(current.stops,next);
    if(routePoints.slice(1).some((candidate,i)=>distance(routePoints[i],candidate)<.05)){setError('Yo‘nalish nuqtasini qo‘shni nuqtadan kamida 50 metr uzoqroq belgilang.');return;}
@@ -93,6 +93,16 @@ export default function RouteEditor({stops,onChange,guides,onGuidesChange,demo=f
  function startGuideMode(segment=guideSegment){setGuideSegment(Math.max(0,Math.min(segment,stops.length-2)));setEditingGuide(null);setMode('guides');setResults([]);setError('');}
  function editGuide(index:number){const guide=guides[index];if(!guide)return;setGuideSegment(guide.segment);setEditingGuide(index);setMode('guides');setError('');map.current?.update({location:{center:guide.point,zoom:14,duration:350}});}
  function removeGuide(index:number){onGuidesChange(guides.filter((_,i)=>i!==index));if(editingGuide===index)setEditingGuide(null);}
+ function moveGuide(index:number,delta:number){
+  const same=guides.map((guide,i)=>guide.segment===guides[index]?.segment?i:-1).filter(i=>i>=0);
+  const target=same[same.indexOf(index)+delta];if(target===undefined)return;
+  const next=[...guides];[next[index],next[target]]=[next[target],next[index]];
+  latest.current.guides=next;onGuidesChange(next);setEditingGuide(null);setError('');
+ }
+ function reorderGuides(){
+  const next=reorderRouteGuides(stops,guides);latest.current.guides=next;
+  onGuidesChange(next);setEditingGuide(null);setError('');fitted.current=false;
+ }
  function segmentLabel(segment:number){return `${stops[segment]?.label||segment+1} → ${stops[segment+1]?.label||segment+2}`;}
  function calculate(){fitted.current=false;setRouteAttempt(value=>value+1);}
 
@@ -202,8 +212,9 @@ export default function RouteEditor({stops,onChange,guides,onGuidesChange,demo=f
   </>:<div className="route-guide-panel">
    <div className="route-guide-head"><div><strong>Marshrutni kerakli yo‘ldan o‘tkazing</strong><p>Qaysi ikki bekat oralig‘ini o‘zgartirishni tanlang, so‘ng xaritada mashina o‘tishi kerak bo‘lgan yo‘l ustiga bosing.</p></div><button type="button" className="secondary small" onClick={()=>{setMode('stops');setEditingGuide(null);}}><Check/> Tayyor</button></div>
    <label className="field"><span>O‘zgartiriladigan yo‘l qismi</span><select value={guideSegment} onChange={e=>{setGuideSegment(Number(e.target.value));setEditingGuide(null);}}>{stops.slice(0,-1).map((_,index)=><option key={index} value={index}>{segmentLabel(index)}</option>)}</select></label>
-   <div className="route-guide-tip"><Waypoints/><span>{editingGuide==null?'Xaritada kerakli avtomobil yo‘li ustiga bosing. Bir nechta nuqta qo‘shish mumkin.':'Tanlangan nuqtaning yangi joyini xaritada bosing.'}</span></div>
-   {guides.length>0&&<div className="route-guide-list">{guides.map((guide,index)=><div className={index===editingGuide?'route-guide-item active':'route-guide-item'} key={`${guide.segment}-${index}`}><button type="button" onClick={()=>editGuide(index)}><i>◆</i><span><strong>Yo‘nalish nuqtasi {index+1}</strong><small>{segmentLabel(guide.segment)}</small></span></button><button type="button" className="danger" aria-label="Yo‘nalish nuqtasini o‘chirish" onClick={()=>removeGuide(index)}><Trash2/></button></div>)}</div>}
+   <div className="route-guide-tip"><Waypoints/><span>{editingGuide==null?'Kerakli yo‘l ustiga bosing. Yangi nuqta yo‘nalishdagi mos oraliqqa qo‘shiladi; raqamlar yurish ketma-ketligini bildiradi.':'Tanlangan nuqtaning yangi joyini xaritada bosing. Uning ketma-ketlikdagi o‘rni saqlanadi.'}</span></div>
+   {guides.length>1&&<button type="button" className="secondary small" onClick={reorderGuides}><Waypoints size={16}/> Nuqtalarni tartiblash</button>}
+   {guides.length>0&&<div className="route-guide-list">{guides.map((guide,index)=><div className={index===editingGuide?'route-guide-item active':'route-guide-item'} key={`${guide.segment}-${index}`}><button type="button" onClick={()=>editGuide(index)}><i>{index+1}</i><span><strong>Yo‘nalish nuqtasi {index+1}</strong><small>{segmentLabel(guide.segment)}</small></span></button><div className="route-stop-actions"><button type="button" disabled={!guides.slice(0,index).some(item=>item.segment===guide.segment)} aria-label={`${index+1}-nuqtani oldinga olish`} onClick={()=>moveGuide(index,-1)}><ArrowUp size={16}/></button><button type="button" disabled={!guides.slice(index+1).some(item=>item.segment===guide.segment)} aria-label={`${index+1}-nuqtani keyinga surish`} onClick={()=>moveGuide(index,1)}><ArrowDown size={16}/></button></div><button type="button" className="danger" aria-label="Yo‘nalish nuqtasini o‘chirish" onClick={()=>removeGuide(index)}><Trash2/></button></div>)}</div>}
   </div>}
   <div className="route-search"><label><Search/><input aria-label="Manzil qidirish" placeholder={mode==='guides'?'Yo‘l yoki joyni qidirish':'Shahar, ko‘cha yoki ombor'} value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();if(query.trim().length>=2)void search();}}}/></label><button type="button" className="secondary" disabled={busy||query.trim().length<2} onClick={()=>void search()}>{busy?'Qidirilmoqda':'Qidirish'}</button><button type="button" className="secondary" onClick={locate}><LocateFixed/> Mening joyim</button></div>
   {results.length>0&&<div className="address-results">{results.map((result,index)=><button type="button" className="address-result" key={index} onClick={()=>{choose(result.point,result.label);setResults([]);map.current?.update({location:{center:result.point,zoom:15,duration:350}});}}><MapPin/>{result.label}</button>)}</div>}

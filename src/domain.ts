@@ -54,6 +54,26 @@ export function routePointsFromStops(stops:Stop[],guides:RouteGuide[]=[]):Point[
   if(stops.length)points.push(stops.at(-1)!.point);
   return points;
 }
+// Insert a shaping point where it adds the least geographic distance within
+// its stop pair. Keep existing guide order and never reorder loading stops.
+// This chooses waypoint order only; OSRM still computes the actual road.
+export function insertRouteGuide(stops:Stop[],guides:RouteGuide[],guide:RouteGuide):RouteGuide[]{
+  const start=stops[guide.segment],finish=stops[guide.segment+1];
+  if(!start||!finish)return guides;
+  const same=guides.filter(item=>item.segment===guide.segment);
+  const points=[start.point,...same.map(item=>item.point),finish.point];
+  let slot=0,best=Infinity;
+  for(let index=0;index<points.length-1;index++){
+    const extra=distance(points[index],guide.point)+distance(guide.point,points[index+1])-distance(points[index],points[index+1]);
+    if(extra<best){best=extra;slot=index;}
+  }
+  const ordered=[...same.slice(0,slot),guide,...same.slice(slot)];
+  return [...guides.filter(item=>item.segment<guide.segment),...ordered,...guides.filter(item=>item.segment>guide.segment)];
+}
+// Explicit repair for previously saved click-order guides. No network calls.
+export function reorderRouteGuides(stops:Stop[],guides:RouteGuide[]):RouteGuide[]{
+  return guides.reduce<RouteGuide[]>((ordered,guide)=>insertRouteGuide(stops,ordered,guide),[]);
+}
 export function drawnRoute(points:Point[]){
   const route=points.filter((point,index)=>index===0||distance(points[index-1],point)>.001);
   const distance_km=Math.round(route.slice(1).reduce((sum,point,index)=>sum+distance(route[index],point),0)*10)/10;

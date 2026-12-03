@@ -13,8 +13,22 @@ Module._resolveFilename=function(name,parent,...rest){
 };
 require.extensions['.ts']=(module,filename)=>module._compile(ts.transpileModule(fs.readFileSync(filename,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,filename);
 const {roadRoute}=require('../src/roadRoute.ts');
+const {insertRouteGuide,reorderRouteGuides,routePointsFromStops}=require('../src/domain.ts');
 const points=[[69.24,41.3],[69.245,41.298],[69.25,41.28],[69.3,41.29]];
 const waypoints=[points[0],points.at(-1)];
+
+test('reverse click order inserts shaping points between their nearest neighbours',()=>{
+ const stops=[{point:[65,40]},{point:[69,40]},{point:[72,40]}];
+ const far={point:[68,40],segment:0},middle={point:[67,40],segment:0},near={point:[66,40],segment:0};
+ const other={point:[71,40],segment:1};
+ let guides=[other];
+ for(const guide of [far,middle,near])guides=insertRouteGuide(stops,guides,guide);
+ assert.deepEqual(guides,[near,middle,far,other]);
+ assert.deepEqual(routePointsFromStops(stops,guides),[stops[0].point,near.point,middle.point,far.point,stops[1].point,other.point,stops[2].point]);
+ assert.deepEqual(reorderRouteGuides(stops,[far,middle,near,other]),guides);
+ assert.deepEqual(stops.map(stop=>stop.point),[[65,40],[69,40],[72,40]],'loading stop order stays fixed');
+ assert.deepEqual(insertRouteGuide(stops,[far,near],middle).filter(guide=>guide!==middle),[far,near],'manual guide order is preserved on insertion');
+});
 
 test('road validation preserves bends, recomputes length, rejects wrong coordinates and missing or reordered stops',()=>{
  assert.deepEqual(roadRoute(points,waypoints).route,points);

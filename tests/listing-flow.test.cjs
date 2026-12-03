@@ -173,3 +173,18 @@ test('alternatives, guide clicks and dragging always leave a single current road
  await click(button('Qayta hisoblash'));assert.equal(activeRoads().length,0);await settle();
  assert.equal(activeRoads().length,0,'failure never restores an obsolete road');
 });
+
+test('old reverse-click guides can be reordered and each change sends one ordered road request',async()=>{
+ const a=[65,40],b=[69,40],far=[68,40],middle=[67,40],near=[66,40];
+ function Editor(){
+  const [guides,setGuides]=React.useState([{point:far,segment:0},{point:middle,segment:0},{point:near,segment:0}]);
+  return React.createElement(RouteEditor,{stops:[{label:'Boshlanish',point:a,note:''},{label:'Manzil',point:b,note:''}],onChange:()=>{},guides,onGuidesChange:setGuides});
+ }
+ await render(React.createElement(Editor));await settle();
+ assert.deepEqual(requestCalls.at(-1).body.points,[a,far,middle,near,b]);
+ await click(button('Yo‘lni o‘zgartirish'));await click(button('Nuqtalarni tartiblash'));
+ assert.equal(activeRoads().length,0);await settle();
+ assert.deepEqual(requestCalls.at(-1).body.points,[a,near,middle,far,b]);assert.equal(activeRoads().length,1);
+ await click(document.querySelector('[aria-label="2-nuqtani oldinga olish"]'));await settle();
+ assert.deepEqual(requestCalls.at(-1).body.points,[a,middle,near,far,b]);assert.equal(activeRoads().length,1);
+});
