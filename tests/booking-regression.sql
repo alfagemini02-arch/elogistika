@@ -1,4 +1,4 @@
--- Run only on an isolated database after schema.sql and migrations 002..008.
+-- Run only on an isolated database after schema.sql and all migrations.
 -- psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/booking-regression.sql
 BEGIN;
 CREATE FUNCTION pg_temp.check_true(value boolean,label text) RETURNS void LANGUAGE plpgsql AS $$
@@ -15,6 +15,7 @@ DECLARE driver uuid:=gen_random_uuid(); shipper uuid:=gen_random_uuid(); strange
  overlap uuid:=gen_random_uuid(); multi uuid:=gen_random_uuid(); first_booking uuid:=gen_random_uuid();
  second_booking uuid:=gen_random_uuid(); multi_booking uuid:=gen_random_uuid(); event uuid:=gen_random_uuid();
  old_cargo uuid:=gen_random_uuid(); old_booking uuid:=gen_random_uuid();
+ quoted_booking uuid:=gen_random_uuid(); terms jsonb;
 BEGIN
  INSERT INTO users(id,name,role,phone_verified_at,onboarding_complete) VALUES
  (driver,'Test driver','driver',now(),true),(shipper,'Test shipper','shipper',now(),true),(stranger,'Test stranger','shipper',now(),true);
@@ -54,6 +55,22 @@ BEGIN
  PERFORM change_booking(second_booking,shipper,'cancelled',gen_random_uuid());
  PERFORM pg_temp.check_true((SELECT status='closed' FROM listings WHERE id=second_cargo),'expired cargo not reopened');
  PERFORM pg_temp.check_true((SELECT free_weight=weight AND free_volume=volume AND free_length=length FROM listings WHERE id=truck),'capacity fully restored');
+
+ terms:=jsonb_build_object('price',120000,'payment','cash','payment_term','Yetkazilganda',
+  'pickup_from',now()+interval '1 hour','pickup_until',now()+interval '2 hours','note','');
+ PERFORM create_dispatch_offer(quoted_booking,shipper,overlap,truck,terms);
+ PERFORM update_dispatch_terms(quoted_booking,driver,1,'propose',terms||'{"price":150000}'::jsonb);
+ PERFORM pg_temp.expect_error(format('SELECT accept_dispatch_offer(%L,%L,%L,1)',quoted_booking,shipper,gen_random_uuid()),'CONFLICT');
+ PERFORM pg_temp.expect_error(format('SELECT accept_dispatch_offer(%L,%L,%L,2)',quoted_booking,driver,gen_random_uuid()),'FORBIDDEN');
+ PERFORM accept_dispatch_offer(quoted_booking,shipper,gen_random_uuid(),2);
+ PERFORM pg_temp.check_true((SELECT status='accepted' AND quote->>'price'='150000' FROM bookings WHERE id=quoted_booking),'counter terms are agreed and retained');
+ PERFORM pg_temp.check_true(NOT edit_dispatch_listing(truck,driver,0,now(),NULL,''),'active agreement protects listing edits');
+ PERFORM change_booking(quoted_booking,driver,'loaded',gen_random_uuid());
+ INSERT INTO trip_handover_codes(booking_id,code_hash) VALUES(quoted_booking,'test-code-hash');
+ PERFORM pg_temp.check_true(NOT finish_dispatch_handover(quoted_booking,driver,gen_random_uuid(),'wrong'),'wrong handover code does not close the booking');
+ event:=gen_random_uuid();
+ PERFORM pg_temp.check_true(finish_dispatch_handover(quoted_booking,driver,event,'test-code-hash'),'handover code closes the loaded booking');
+ PERFORM pg_temp.check_true(finish_dispatch_handover(quoted_booking,driver,event,'test-code-hash'),'handover retry is idempotent');
 
  UPDATE listings SET stops=(SELECT stops FROM listings WHERE id=truck),cargo_lots=
  '[{"title":"First","pickup_stop":0,"dropoff_stop":1,"weight":8,"volume":20,"length":6},{"title":"Second","pickup_stop":1,"dropoff_stop":2,"weight":8,"volume":20,"length":6}]' WHERE id=multi;

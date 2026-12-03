@@ -38,7 +38,8 @@ E-Logistika/
 │   ├── 007_route_capacity.sql       Yo‘l segmentlari sig‘imi
 │   ├── 008_cargo_lots_and_booking_integrity.sql  Yuk partiyalari
 │   ├── 009_route_guides.sql         Qo‘lda yo‘nalish nuqtalari
-│   └── 010_read_performance.sql    Qidiruv va reys indekslari
+│   ├── 010_read_performance.sql    Qidiruv va reys indekslari
+│   └── 011_trip_workflow.sql      Takliflar, faol reys, xabarlar va sozlamalar
 ├── schema.sql           Neon jadvallari, indekslar va tranzaksiyalar
 ├── README.md            Ushbu qo‘llanma
 ├── ARXITEKTURA.md        Ishlash prinsiplari va haqiqiy cheklovlar
@@ -76,7 +77,7 @@ Neon API key’ni `.env`, GitHub kodi yoki chatga yozmang. Uni faqat GitHub Acti
 2. PostgreSQL bazasini tanlang. Vercel funksiyangizga yaqin hudud tanlash kechikishni kamaytiradi.
 3. Neon ichidagi **SQL Editor**ni oching.
 4. Shu papkadagi **schema.sql** faylini oddiy matn muharririda oching. Ichidagi kodni **to‘liq** SQL Editor’ga nusxalang va ishga tushiring.
-5. Keyin `migrations` papkasidagi **002–010** fayllarni raqam tartibida bajaring. Mavjud bazaga faqat hali qo‘llanmagan migratsiyalarni yuboring.
+5. Keyin `migrations` papkasidagi **002–011** fayllarni raqam tartibida bajaring. Mavjud bazaga faqat hali qo‘llanmagan migratsiyalarni yuboring.
 6. Fayllar jadvallar, band qilish funksiyalari, PostGIS kengaytmasi va geografik indekslarni yaratadi. Namuna e’lonlar bazaga qo‘shilmaydi.
 7. Neon’dagi **Connect** oynasidan PostgreSQL connection string’ni oling. Pooling yoqilgan ulanishni tanlashingiz mumkin. Berilgan `sslmode=require` va boshqa parametrlarni olib tashlamang.
 
@@ -164,7 +165,7 @@ Keyin **Deployments → oxirgi deploy → Redeploy**ni bosing. Environment Varia
 ### Vaqtinchalik sinov foydalanuvchisi
 
 1. Vercel → **Settings → Environment Variables** ichida `ENABLE_TEST_LOGIN` nomli qiymat yarating va qiymatini `true` qiling.
-2. Qiymatni faqat **Preview** uchun tanlang. Preview’dagi `DATABASE_URL`ni alohida Neon test branch’iga, `APP_URL`ni ochadigan Preview domeniga ulang va Preview’ni qayta deploy qiling.
+2. Qiymatni odatda **Preview** uchun tanlang. Agar aynan Production’da tekshirsangiz, vaqtincha Production Environment’ga ham `true` kiriting va redeploy qiling. `DATABASE_URL` uchun alohida Neon test branch’idan foydalaning.
 3. Oddiy kirish oynasida login sifatida `user`, parol sifatida `1111` kiriting. Hisob `Yuk egasi` roli bilan avtomatik yaratiladi.
 4. Sinov tugagach `ENABLE_TEST_LOGIN`ni o‘chiring yoki `false` qiling va yana redeploy qiling. Shundan keyin avvalgi sinov sessiyalari ham API tomonidan rad etiladi.
 
@@ -321,7 +322,7 @@ Hujjatlardagi pullik tariflar, 500 foydalanuvchilik marketing rejasi va daromad 
 | Demo ma’lumotlar ko‘rinmoqda | `DATABASE_URL` production muhitiga qo‘shilganini tekshiring va Redeploy qiling |
 | `APP_URL sozlanmagan` | Aniq production URL’ni kiriting va Redeploy qiling |
 | `So‘rov manbasi ruxsat etilmagan` | Brauzerdagi domen `APP_URL` bilan aynan bir xil bo‘lsin |
-| Serverda xatolik | Vercel Function Logs’ni oching va Neon’da `schema.sql` hamda `002–010` migratsiyalari bajarilganini tekshiring |
+| Serverda xatolik | Vercel Function Logs’ni oching va Neon’da `schema.sql` hamda `002–011` migratsiyalari bajarilganini tekshiring |
 | `relation ... does not exist` | Boshqa Neon database/branch’ga ulanmadingizmi? Sxemani aynan ulangan bazada bajaring |
 | `function st_... does not exist` | `schema.sql`ning PostGIS qismini ham bajaring |
 | Build xatosi | Vercel Build Logs’dagi birinchi xato va uning atrofidagi matnni yuboring |
@@ -353,6 +354,15 @@ GitHub’da kerakli faylni almashtirib commit qilsangiz, Vercel avtomatik yangi 
 1. **Yo‘nalish.** Yuk yoki transportni tanlang. Nomi, jo‘nash vaqti, boshlanish va manzilni kiriting. Zarur bo‘lsa oraliq bekat yoki yo‘lni burish nuqtasini qo‘shing.
 2. **Yuk yoki transport.** Vazn, hajm, uzunlik, kuzov va transport turini tekshiring. Sovutkich uchun harorat oralig‘ini kiriting. Yuk partiyalari, yuklash usuli, davlat raqami va qo‘shimcha yuk tanlovi zaruratga qarab ishlatiladi.
 3. **To‘lov va tekshirish.** Yo‘nalish, masofa va profil telefonini tekshiring. To‘lov turi va muddatini belgilang. Kelishiladigan narxni bo‘sh qoldirish mumkin. Izoh va shoshilinchlik ixtiyoriy.
+
+### Taklif va faol reys
+
+1. E’lonni oching va **Narxli taklif yuborish** orqali summa, to‘lov muddati va ortish vaqtini kiriting. Taklif 12 soatgacha yoki ortish oynasi tugaguncha amal qiladi. Ikkinchi tomon qabul qilishi yoki qarshi taklif yuborishi mumkin.
+2. **Reyslarim** kartasida kelishilgan narx, navbatdagi amal va hamkor kontakti ko‘rinadi. Ombor yo‘riqnomasi va qabul qiluvchi kontakti faol kelishuv ishtirokchilariga ochiladi. Xaritada e’lonni yaratishda tanlangan pin umumiy marshrut uchun ko‘rinishi mumkin. Maxfiy darvoza va telefonni tegishli yopiq maydonlarga yozing.
+3. Yuk egasi yetkazishni o‘zi tasdiqlashi yoki qabul qiluvchiga 30 daqiqalik olti xonali kod berishi mumkin. Haydovchi kodni reys kartasida kiritadi. Qisman qabul, shikast va qabul qiluvchi yo‘qligini qayd qilish mumkin. Rasm yuklashdan oldin brauzer uni kichraytiradi. To‘lovni olganini haydovchi qayd qiladi. Pul o‘tkazmasi tomonlarning o‘z to‘lov usulida bajariladi.
+4. **E’lonlarim** orqali mashinani saqlang, e’lonni nusxalang yoki qaytish reysini tayyorlang. Qaytish sanasi yangi qoralamada tekshiriladi. **Profil → Mashina va xabarnomalar** bo‘limida mos yo‘nalish xabarini yoqing yoki o‘chiring.
+5. Vercel Production muhitiga serverdagi `CRON_SECRET` uchun uzun tasodifiy qiymat kiriting. Mavjud Telegram bot sozlamalari saqlanadi. Xabarnomalar voqea bo‘lganda yuborishga uriniladi. Vaqtinchalik xatolar uchun kunlik qayta urinish ishlaydi. Qabul qiluvchi botga oldin /start yuborgan bo‘lishi kerak.
+6. **Admin → E’lonlardan haqiqiy reysgacha** bo‘limi birinchi narxli taklifgacha vaqt, yuk ortishgacha yetgan e’lonlar ulushi va bekor qilish sabablarini hisoblaydi.
 
 ## Rasmiy manbalar
 

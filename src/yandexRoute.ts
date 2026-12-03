@@ -11,7 +11,7 @@ export function roadWaypoints(stops:Stop[],guides:RouteGuide[]):RoutePoint[]{
 }
 
 type Path={geometry:{getCoordinates:()=>Point[]}};
-type RouteResult={getPaths:()=>{each:(visit:(path:Path)=>void)=>void}};
+type RouteResult={getPaths:()=>{each:(visit:(path:Path)=>void)=>void};getTime?:()=>number};
 type RouteSdk={ready:(done:()=>void,failed?:(error:unknown)=>void)=>void;route:(points:RoutePoint[],options:Record<string,unknown>)=>PromiseLike<RouteResult>};
 let loader:Promise<RouteSdk>|null=null;
 const cache=new Map<string,Promise<RoadRoute>>();
@@ -55,7 +55,9 @@ export function buildRoadRoute(key:string,points:RoutePoint[]):Promise<RoadRoute
     if(!last||last[0]!==point[0]||last[1]!==point[1])geometry.push(point);
    }
   });
-  return roadRoute(geometry,points.map(point=>Array.isArray(point)?point:point.point));
+  const route=roadRoute(geometry,points.map(point=>Array.isArray(point)?point:point.point));
+  const seconds=result.getTime?.();
+  return typeof seconds==='number'&&Number.isFinite(seconds)&&seconds>=0?{...route,duration_seconds:seconds}:route;
  })().catch(error=>{cache.delete(id);throw error instanceof Error?error:new Error('Avtomobil marshruti topilmadi. Nuqtalarni yo‘lga yaqinroq belgilang va qayta hisoblang.');});
  cache.set(id,pending);
  if(cache.size>24)cache.delete(cache.keys().next().value!);

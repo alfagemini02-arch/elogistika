@@ -2,7 +2,9 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "vite", "installCommand": "npm ci", "buildCommand": "npm run build", "outputDirectory": "dist",
   "functions": { "api/handler.ts": { "maxDuration": 30 } },
+  "crons": [{ "path": "/api/dispatch-clock", "schedule": "20 3 * * *" }],
   "rewrites": [
+    { "source": "/api/dispatch-clock", "destination": "/api/handler?action=dispatch-cron" },
     { "source": "/api", "destination": "/api/handler" },
     { "source": "/admin", "destination": "/index.html" },
     { "source": "/admin/", "destination": "/index.html" }

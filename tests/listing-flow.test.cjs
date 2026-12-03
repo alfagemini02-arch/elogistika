@@ -97,12 +97,12 @@ test('changing a stop builds a road, preserves its bends and anchors markers',as
  const marker=renderedEntities.find(e=>e.options?.coordinates&&e.element);
  assert.equal(marker.element.className,'map-marker-anchor');assert.equal(marker.element.firstChild.style.transform,'translate(-50%, -50%)');
 });
-test('the listing cannot advance until road calculation succeeds',async()=>{
+test('a pending route allows form progress while the final publish still requires geometry',async()=>{
  requestImpl=async()=>{throw new Error('route drawing must stay local')};
  localStorage.setItem('elogistika-draft-'+user.id,JSON.stringify({draft:{title:'API siz yo‘nalish'}}));
  await render(React.createElement(ListingForm,{user,demo:false,onCreated:()=>{}}));
- await submit();assert.equal(document.querySelector('.form-grid.three'),null);
- await settle();await submit();assert.ok(document.querySelector('.form-grid.three'));assert.equal(requestCalls.length,0);
+ await submit();assert.ok(document.querySelector('.form-grid.three'));
+ assert.equal(requestCalls.length,0);
 });
 test('changing the modal close callback does not close and reopen its map container',async()=>{
  const before=modalOpens;

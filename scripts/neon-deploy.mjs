@@ -152,6 +152,15 @@ for (const [table, primaryKey, condition] of [
   )`);
 }
 console.log('Neon database sxemasi yangilandi.');
+const { rows: dispatchReady } = await client.query("SELECT to_regclass('trip_notifications') IS NOT NULL AS ready");
+if (dispatchReady[0]?.ready) {
+  await client.query(`DELETE FROM trip_notifications WHERE id IN (
+    SELECT id FROM trip_notifications WHERE ready_at < now() - interval '14 days' LIMIT 1000 FOR UPDATE SKIP LOCKED
+  )`);
+  await client.query(`DELETE FROM trip_handover_codes WHERE booking_id IN (
+    SELECT booking_id FROM trip_handover_codes WHERE expires_at < now() - interval '7 days' LIMIT 1000 FOR UPDATE SKIP LOCKED
+  )`);
+}
 } finally {
   client.release();
   await pool.end();

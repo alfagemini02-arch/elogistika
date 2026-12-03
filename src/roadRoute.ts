@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { distance, pointSchema, type Point } from './domain.js';
 
-export type RoadRoute={route:Point[];route_kind:'road';distance_km:number};
+export type RoadRoute={route:Point[];route_kind:'road';distance_km:number;duration_seconds?:number};
 export const roadGeometrySchema=z.array(pointSchema).min(2).max(30000);
 
 // Validate client-built geometry again on the server; never trust a submitted distance.

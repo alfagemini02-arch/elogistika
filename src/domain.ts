@@ -11,6 +11,10 @@ export type CargoLot = { title:string; pickup_stop:number; dropoff_stop:number; 
 export const cities: Record<string, Point> = { Toshkent: [69.2401,41.2995], Samarqand: [66.9597,39.6542], Buxoro: [64.4286,39.7681], Jizzax: [67.8422,40.1158], Guliston: [68.7842,40.4897], 'Qo‘qon': [70.9428,40.5286], 'Farg‘ona': [71.7864,40.3864], Andijon: [72.3442,40.7821], Namangan: [71.6726,40.9983], Navoiy: [65.3792,40.1039], Qarshi: [65.7887,38.8606], Termiz: [67.2783,37.2242], Urganch: [60.6312,41.5506], Nukus: [59.6103,42.4619], Angren: [70.1436,41.0167] };
 export type User = { id: string; name: string; role: keyof typeof roles; phone: string; phone_verified: boolean; onboarding_complete: boolean; has_password: boolean; verified: boolean; admin: boolean; telegram_id?: string; telegram_username?: string; tracking_trip?: string | null };
 export type Listing = {
+  completed_trips?:number;
+  phone_verified?:boolean;
+  handling?: Handling;
+  private_handling?: PrivateHandling;
   stops?: Stop[];
   route_guides?: RouteGuide[];
   cargo_lots?: CargoLot[];
@@ -22,7 +26,7 @@ export type Listing = {
   dogruz: boolean; urgent: boolean; status: string; description: string; owner_name: string; owner_role: keyof typeof roles;
   verified: boolean; rating?: number; phone?: string; plate: string; loading: 'rear' | 'side' | 'top'; temp_min?: number | null; temp_max?: number | null;
 };
-export type Booking = { id: string; cargo_id: string; truck_id: string; requester_id: string; cargo_owner: string; truck_owner: string; status: string; cargo_title: string; origin: string; destination: string; price: number; truck_title: string; created_at: string; reviewed?: boolean; cargo_lot_count?:number };
+export type Booking = { id: string; cargo_id: string; truck_id: string; requester_id: string; cargo_owner: string; truck_owner: string; status: string; cargo_title: string; origin: string; destination: string; price: number; truck_title: string; created_at: string; reviewed?: boolean; cargo_lot_count?:number; quote?:TripQuote|null; amendment?:TripQuote|null; cancellation_reason?:string|null };
 export const pointSchema = z.tuple([z.number().min(55).max(74), z.number().min(36).max(46)]);
 export const stopSchema = z.object({label:z.string().trim().min(2).max(100),point:pointSchema,note:z.string().trim().max(300).default('')});
 export const routeGuideSchema = z.object({point:pointSchema,segment:z.number().int().min(0).max(10)});
@@ -92,6 +96,60 @@ export const listingSchema = z.object({
   if (v.body==='ref' && (v.temp_min==null || v.temp_max==null)) ctx.addIssue({code:'custom',message:'Sovutkich uchun harorat oralig‘ini kiriting.'});
 });
 export type ListingInput = z.infer<typeof listingSchema>;
+const timestamp=z.iso.datetime({offset:true});
+export const handlingSchema=z.object({
+ pickup_until:timestamp.optional(),drop_from:timestamp.optional(),drop_until:timestamp.optional(),
+ pallets:z.number().int().min(1).max(1000).optional(),
+ item_size:z.string().trim().max(80).optional(),
+ stackable:z.boolean().optional(),forklift:z.boolean().optional(),
+ flexible_payment:z.boolean().optional(),flexible_loading:z.boolean().optional()
+}).refine(x=>!x.drop_from||!x.drop_until||Date.parse(x.drop_from)<=Date.parse(x.drop_until),{
+ message:'Tushirish vaqtining oxiri boshlanishidan oldin bo‘lmasin.',path:['drop_until']
+});
+export const privateHandlingSchema=z.object({
+ pickup_note:z.string().trim().max(280).optional(),drop_note:z.string().trim().max(280).optional(),
+ receiver:z.string().trim().max(80).optional(),receiver_phone:z.string().trim().regex(/^\+[0-9]{7,15}$/).optional()
+});
+export const quoteSchema=z.object({
+ price:z.number().int().min(1).max(1_000_000_000),
+ payment:z.enum(['cash','card','bank_vat','bank']),
+ payment_term:z.string().trim().min(2).max(120),
+ pickup_from:timestamp,pickup_until:timestamp,
+ note:z.string().trim().max(300).default('')
+}).refine(x=>Date.parse(x.pickup_from)<=Date.parse(x.pickup_until),{
+ message:'Ortish vaqti to‘g‘ri ketma-ketlikda bo‘lsin.',path:['pickup_until']
+});
+export const vehiclePresetSchema=z.object({
+ title:z.string().trim().min(3).max(100),weight:z.number().positive().max(100),
+ volume:z.number().positive().max(300),length:z.number().positive().max(30),
+ body:z.enum(['tent','ref','bort','van','manipulator']),vehicle:z.enum(['labo','porter','isuzu','man','fura']),
+ loading:z.enum(['rear','side','top']),plate:z.string().trim().max(20)
+});
+export const routeAlertSchema=z.object({
+ kind:z.enum(['cargo','truck']),from:z.string().trim().max(100),to:z.string().trim().max(100)
+}).refine(x=>!!(x.from||x.to),'Kamida bitta shaharni tanlang.');
+export const preferencesSchema=z.object({
+ vehicle:vehiclePresetSchema.nullable().optional(),route_alert:routeAlertSchema.nullable().optional(),
+ notify_trips:z.boolean().optional()
+});
+export const tripUpdateKinds={
+ at_pickup:'Ortishga yetib keldi',late:'Kechikish haqida xabar',at_dropoff:'Tushirishga yetib keldi',
+ handed_over:'Yuk topshirildi',partial:'Qisman qabul qilindi',damaged:'Shikast qayd etildi',
+ recipient_absent:'Qabul qiluvchi joyida yo‘q',message:'Xabar',payment_received:'To‘lov olingani qayd etildi'
+} as const;
+export type TripUpdateKind=keyof typeof tripUpdateKinds;
+export type TripUpdate={id:string;actor_id:string;kind:TripUpdateKind;note:string;photo_attached:boolean;created_at:string};
+export type Handling=z.infer<typeof handlingSchema>;
+export type PrivateHandling=z.infer<typeof privateHandlingSchema>;
+export type QuoteInput=z.infer<typeof quoteSchema>;
+export type TripQuote=QuoteInput&{by:string;revision:number;expires_at:string};
+export type VehiclePreset=z.infer<typeof vehiclePresetSchema>;
+export type Preferences=z.infer<typeof preferencesSchema>;
+export type TripCard={
+ pickup:Point;dropoff:Point;private_handling:PrivateHandling;
+ partner_name:string;partner_phone:string;partner_phone_verified:boolean;partner_verified:boolean;partner_completed:number;
+ gps_at?:string|null;updates:TripUpdate[];
+};
 export const profileSchema = z.object({name:z.string().trim().min(2).max(80),role:z.enum(['driver','shipper','dispatcher'])});
 export function distance(a:Point,b:Point) { const rad=Math.PI/180; const x=(b[1]-a[1])*rad,y=(b[0]-a[0])*rad; const h=Math.sin(x/2)**2+Math.cos(a[1]*rad)*Math.cos(b[1]*rad)*Math.sin(y/2)**2; return 6371*2*Math.asin(Math.min(1,Math.sqrt(h))); }
 export function project(p:Point,route:Point[]) {
@@ -102,9 +160,14 @@ export function project(p:Point,route:Point[]) {
 export function matchCargo(truck:Listing,cargo:Listing,radius=15,segmentCapacityChecked=false) {
   if(truck.kind!=='truck'||cargo.kind!=='cargo'||!truck.dogruz||!cargo.dogruz||cargo.status!=='active'||truck.status!=='active'||truck.owner_id===cargo.owner_id) return null;
   if(new Date(cargo.expires_at).getTime()<Date.now()||new Date(truck.expires_at).getTime()<Date.now())return null;
-  if(cargo.weight>(segmentCapacityChecked?truck.weight:truck.free_weight)||cargo.volume>(segmentCapacityChecked?truck.volume:truck.free_volume)||cargo.length>(segmentCapacityChecked?truck.length:truck.free_length)||cargo.body!==truck.body||cargo.loading!==truck.loading||cargo.payment!==truck.payment)return null;
+  if(cargo.weight>(segmentCapacityChecked?truck.weight:truck.free_weight)||cargo.volume>(segmentCapacityChecked?truck.volume:truck.free_volume)||cargo.length>(segmentCapacityChecked?truck.length:truck.free_length)||cargo.body!==truck.body)return null;
+  if(cargo.loading!==truck.loading&&!cargo.handling?.flexible_loading)return null;
+  if(cargo.payment!==truck.payment&&!cargo.handling?.flexible_payment&&!truck.handling?.flexible_payment)return null;
   if(cargo.body==='ref'&&(truck.temp_min==null||truck.temp_max==null||cargo.temp_min==null||cargo.temp_max==null||truck.temp_min>cargo.temp_min||truck.temp_max<cargo.temp_max)) return null;
-  if(Math.abs(new Date(cargo.departure).getTime()-new Date(truck.departure).getTime())>24*3600000)return null;
+  const cargoStart=Date.parse(cargo.departure),truckStart=Date.parse(truck.departure);
+  const cargoEnd=cargo.handling?.pickup_until?Date.parse(cargo.handling.pickup_until):cargoStart+24*3600000;
+  const truckEnd=truck.handling?.pickup_until?Date.parse(truck.handling.pickup_until):truckStart+24*3600000;
+  if(cargoStart>truckEnd||truckStart>cargoEnd)return null;
   const projected=listingStops(cargo).map(stop=>project(stop.point,truck.route)),now=project(truck.position,truck.route);
   if(projected.some((p,index)=>p.offset>radius||(index>0&&p.fraction<=projected[index-1].fraction))||projected[0].fraction<now.fraction-0.02)return null;
   return {cargo,detour:Math.round(projected.reduce((sum,p)=>sum+p.offset,0)*20)/10,approximate:true};
