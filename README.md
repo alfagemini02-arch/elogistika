@@ -364,6 +364,16 @@ GitHub’da kerakli faylni almashtirib commit qilsangiz, Vercel avtomatik yangi 
 5. Vercel Production muhitiga serverdagi `CRON_SECRET` uchun uzun tasodifiy qiymat kiriting. Mavjud Telegram bot sozlamalari saqlanadi. Xabarnomalar voqea bo‘lganda yuborishga uriniladi. Vaqtinchalik xatolar uchun kunlik qayta urinish ishlaydi. Qabul qiluvchi botga oldin /start yuborgan bo‘lishi kerak.
 6. **Admin → E’lonlardan haqiqiy reysgacha** bo‘limi birinchi narxli taklifgacha vaqt, yuk ortishgacha yetgan e’lonlar ulushi va bekor qilish sabablarini hisoblaydi.
 
+## OSRM marshrut variantlari
+
+E’lonning birinchi qadamida A va B markerlarini xaritada belgilang yoki sudrang. «Yo‘lni o‘zgartirish» orqali 5 tagacha burilish nuqtasi qo‘shing. Oldingi e’lonlardagi ko‘proq nuqtalar o‘qiladi va tahrirlanadi. Ikki nuqtali marshrutda OSRM mavjud bo‘lsa uchtagacha variant qaytaradi. Oraliq nuqtalar bilan shu nuqtalardan o‘tadigan bitta yo‘l hisoblanadi. Kerakli chiziq yoki masofa tugmasini bosing. Faol yo‘l ko‘k rangda ko‘rinadi va e’lon bilan saqlanadi.
+
+Server uchun ixtiyoriy `ROUTING_BASE_URL` standart qiymati `https://router.project-osrm.org`. O‘z OSRM serveringiz bo‘lsa, HTTPS manzilini shu o‘zgaruvchiga kiriting. Ommaviy xizmatning mavjudligi va cheklovlari tashqi xizmatga bog‘liq. Formada Yandex marshrutini ham tanlash mumkin.
+
+Yo‘l keshi har bir server nusxasida 24 soatgacha, 200 yozuv va 16 MB bilan cheklangan. Vercel yangi nusxa ishga tushirganda kesh qayta to‘ladi. Tanlangan OSRM masofasi, geometriyasi, nuqtalari va foydalanuvchisi server imzosi bilan bir soatga tasdiqlanadi. Ixtiyoriy `ROUTING_SIGNING_SECRET` berilishi mumkin. Aks holda server `DATABASE_URL` qiymatini imzolash kaliti sifatida ishlatadi. Bu qiymat brauzerga yuborilmaydi. Tasdiq eskirsa, birinchi qadamdagi «Qayta hisoblash»ni bosing.
+
+OSRM driving marshruti avtomobil yo‘llarini hisoblaydi. Yuk mashinasining balandligi, o‘q og‘irligi va ruxsatnomalarini safar oldidan tekshiring.
+
 ## Rasmiy manbalar
 
 - [Vite loyihasi va api papkasini Vercel’da ishlatish](https://vercel.com/docs/frameworks/frontend/vite)

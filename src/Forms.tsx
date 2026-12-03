@@ -68,6 +68,7 @@ export function ListingForm({user,demo,seed,onCreated}:{user:User|null;demo:bool
  }));
  const [handling,setHandling]=useState(()=>({...makeHandlingDraft(source),pickup_until:'',drop_from:'',drop_until:''}));
  const [routePending,setRoutePending]=useState(false),[routeError,setRouteError]=useState(''),[routeAttempt,retryRoute]=useState(0);
+ const [routeProvider,setRouteProvider]=useState<'osrm'|'yandex'>(demo?'yandex':'osrm');
  const [presetLoading,setPresetLoading]=useState(false);
  const [error,setError]=useState(''),[busy,setBusy]=useState(false),[routeReady,setRouteReady]=useState<string|null>(null),id=useRef(crypto.randomUUID());
  const [restored,setRestored]=useState(false),[notice,setNotice]=useState('');
@@ -76,13 +77,16 @@ export function ListingForm({user,demo,seed,onCreated}:{user:User|null;demo:bool
  const currentRouteKey=routeKey(routePointsFromStops(stops,guides));
  useEffect(()=>{
   if(step!==2||routeReady===currentRouteKey)return;
-  let active=true;setRoutePending(true);setRouteError('');
+  let active=true;const controller=new AbortController();setRoutePending(true);setRouteError('');
   const points=guides.length?roadWaypoints(stops,guides):routePointsFromStops(stops,guides);
-  void buildRoadRoute(String(import.meta.env.VITE_YANDEX_MAPS_API_KEY||''),points).then(route=>{
+  const request=routeProvider==='osrm'
+   ?api<{routes:RoadRoute[]}>('routes','POST',{points:routePointsFromStops(stops,guides)},{},controller.signal).then(result=>{if(!result.routes[0])throw new Error('Marshrut topilmadi.');return result.routes[0];})
+   :buildRoadRoute(String(import.meta.env.VITE_YANDEX_MAPS_API_KEY||''),points);
+  void request.then(route=>{
    if(active){routeGeometry.current=route;setRouteReady(currentRouteKey);setRoutePending(false);}
   }).catch(e=>{if(active){setRouteError((e as Error).message);setRoutePending(false);}});
-  return()=>{active=false;};
- },[step,currentRouteKey,routeAttempt,routeReady]);
+  return()=>{active=false;controller.abort();};
+ },[step,currentRouteKey,routeAttempt,routeReady,routeProvider]);
  useEffect(()=>{formRef.current?.closest('.modal-body')?.scrollTo({top:0});},[step]);
  useEffect(()=>{
   if(!user)return;
@@ -121,7 +125,7 @@ export function ListingForm({user,demo,seed,onCreated}:{user:User|null;demo:bool
    pickup:stops[0].point,dropoff:stops.at(-1)!.point,stops,route_geometry:routeGeometry.current?.route,route_guides:guides.length?guides:undefined,cargo_lots:kind==='cargo'&&lots.length?lots:undefined,
    price:detailsOnly?0:Number(draft.price||0),payment:detailsOnly?'cash':draft.payment,payment_term:detailsOnly?'Kelishiladi':draft.payment_term,description:detailsOnly?'':draft.description,departure:departureISO(draft.departure),temp_min:draft.body!=='ref'||draft.temp_min===''?null:Number(draft.temp_min),temp_max:draft.body!=='ref'||draft.temp_max===''?null:Number(draft.temp_max)});
   const extras=readHandling(handling,kind);
-  return {...base,handling:handlingSchema.parse(extras.handling),private_handling:privateHandlingSchema.parse(extras.private_handling)};
+  return {...base,route_token:routeGeometry.current?.route_token,handling:handlingSchema.parse(extras.handling),private_handling:privateHandlingSchema.parse(extras.private_handling)};
  }
  async function submit(e:FormEvent){
   e.preventDefault();if(submitting.current)return;setError('');
@@ -154,7 +158,7 @@ export function ListingForm({user,demo,seed,onCreated}:{user:User|null;demo:bool
   </li>)}
  </ol>
  <div className="listing-stage" key={step}>
- {step===0&&<><div className="segmented"><button type="button" disabled={user?.role==='driver'} className={kind==='cargo'?'active':''} onClick={()=>setKind('cargo')}><Package size={19}/> Yuk beraman</button><button type="button" disabled={user?.role==='shipper'} className={kind==='truck'?'active':''} onClick={()=>{if(kind==='truck')return;setKind('truck');update('weight','20');update('volume','86');update('length','13.6');update('vehicle','fura');}}> <Truck size={19}/> Mashinam bor</button></div><Field label={kind==='cargo'?'Yuk nomi':'Transport nomi'}>{text('title',{required:true,minLength:3,maxLength:120,placeholder:kind==='cargo'?'Masalan, qadoqlangan mebel':'Masalan, MAN TGX — 20 tonna'})}</Field><Field label="Jo‘nash yoki yuk tayyor bo‘lish vaqti" icon={<CalendarDays size={15}/>} hint="Vaqt qurilmangizning mahalliy vaqtida kiritiladi.">{text('departure',{type:'datetime-local',required:true})}</Field>{kind==='truck'&&user&&!demo&&<button type="button" className="text-button" disabled={presetLoading} onClick={()=>void applyVehicle()}><Truck size={16}/> Saqlangan mashinani qo‘llash</button>}<HandlingFields value={handling} onChange={setHandling} kind={kind} part="time"/><RouteEditor stops={stops} onChange={changeStops} guides={guides} onGuidesChange={setGuides} demo={demo} onReadyChange={(key,road)=>{setRouteReady(key);routeGeometry.current=road||null;}}/>{notice&&<p className="notice" role="status">{notice}</p>}</>}
+ {step===0&&<><div className="segmented"><button type="button" disabled={user?.role==='driver'} className={kind==='cargo'?'active':''} onClick={()=>setKind('cargo')}><Package size={19}/> Yuk beraman</button><button type="button" disabled={user?.role==='shipper'} className={kind==='truck'?'active':''} onClick={()=>{if(kind==='truck')return;setKind('truck');update('weight','20');update('volume','86');update('length','13.6');update('vehicle','fura');}}> <Truck size={19}/> Mashinam bor</button></div><Field label={kind==='cargo'?'Yuk nomi':'Transport nomi'}>{text('title',{required:true,minLength:3,maxLength:120,placeholder:kind==='cargo'?'Masalan, qadoqlangan mebel':'Masalan, MAN TGX — 20 tonna'})}</Field><Field label="Jo‘nash yoki yuk tayyor bo‘lish vaqti" icon={<CalendarDays size={15}/>} hint="Vaqt qurilmangizning mahalliy vaqtida kiritiladi.">{text('departure',{type:'datetime-local',required:true})}</Field>{kind==='truck'&&user&&!demo&&<button type="button" className="text-button" disabled={presetLoading} onClick={()=>void applyVehicle()}><Truck size={16}/> Saqlangan mashinani qo‘llash</button>}<HandlingFields value={handling} onChange={setHandling} kind={kind} part="time"/><RouteEditor initialProvider={routeProvider} onProviderChange={setRouteProvider} initialRoute={routeReady===currentRouteKey?routeGeometry.current??undefined:undefined} stops={stops} onChange={changeStops} guides={guides} onGuidesChange={setGuides} demo={demo} onReadyChange={(key,road)=>{setRouteReady(key);routeGeometry.current=road||null;}}/>{notice&&<p className="notice" role="status">{notice}</p>}</>}
  {step===1&&<><p className="muted">{kind==='truck'?'Hozir yuk olishga ajratilgan bo‘sh sig‘imni kiriting. Har bir yo‘l segmentidagi band yuklar alohida hisoblanadi.':'Yukning haqiqiy vazni va egallaydigan joyini kiriting.'}</p><HandlingFields value={handling} onChange={setHandling} kind={kind} part="cargo"/>{kind==='cargo'&&<label className="check"><input type="checkbox" checked={lots.length>0} onChange={e=>setLots(e.target.checked?[{title:draft.title||'Yuk partiyasi',pickup_stop:0,dropoff_stop:stops.length-1,weight:Number(draft.weight),volume:Number(draft.volume),length:Number(draft.length)}]:[])}/> Yukni bir nechta bekatda ortish yoki tushirish</label>}
  {kind==='cargo'&&lots.length?<CargoLots lots={lots} stops={stops} onChange={setLots}/>:(<div className="form-grid three"><Field label="Vazn, tonna">{text('weight',{type:'number',min:.01,max:100,step:.01,required:true})}</Field><Field label="Hajm, m³">{text('volume',{type:'number',min:.01,max:300,step:.01,required:true})}</Field><Field label="Uzunlik, m">{text('length',{type:'number',min:.01,max:30,step:.01,required:true})}</Field></div>)}
  <div className="form-grid"><Field label="Kuzov turi">{select('body',bodies)}</Field><Field label="Transport turi">{select('vehicle',vehicles)}</Field></div>{draft.body==='ref'&&<div className="form-grid"><Field label="Minimal harorat, °C">{text('temp_min',{type:'number',min:-40,max:40,required:true})}</Field><Field label="Maksimal harorat, °C">{text('temp_max',{type:'number',min:-40,max:40,required:true})}</Field></div>}<details className="listing-options"><summary><SlidersHorizontal size={16}/> Qo‘shimcha sozlamalar <ChevronDown size={16}/></summary><div><Field label="Yuklash usuli">{select('loading',{rear:'Orqadan',side:'Yondan',top:'Tepadan'})}</Field>{kind==='truck'&&<Field label="Davlat raqami">{text('plate',{maxLength:20,placeholder:'01 A 123 BC'})}</Field>}<label className="check"><input type="checkbox" checked={draft.dogruz} onChange={e=>update('dogruz',e.target.checked)}/>{kind==='truck'?'Yo‘l-yo‘lakay qo‘shimcha yuk olaman':'Dogruz sifatida yuborish mumkin'}</label></div></details></>}

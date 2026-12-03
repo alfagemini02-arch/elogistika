@@ -4,7 +4,7 @@ import { promisify } from 'node:util';
 import { neon } from '@neondatabase/serverless';
 import { z } from 'zod';
 
-import { roadRoute } from '../src/roadRoute.js';
+import { roadRoute, type RoadRoute } from '../src/roadRoute.js';
 import { listingSchema, pointSchema, profileSchema, matchCargo, listingStops, listingRoutePoints, listingLots, handlingSchema, privateHandlingSchema, quoteSchema, type Point, type User, type Listing } from '../src/domain.js';
 import { demoListings } from '../src/demo.js';
 import { dispatchRequest, flushDispatch, validateTripQuote } from '../src/dispatchServer.js';
@@ -124,6 +124,79 @@ async function webhook(req:IncomingMessage,sql:DB,body:any){
  }catch(e){await sql`DELETE FROM telegram_updates WHERE update_id=${updateId}`;throw e;}
 }
 
+const routeCache=new Map<string,{until:number;bytes:number;routes:RoadRoute[]}>();
+let routeCacheBytes=0;
+const roundedPoints=(points:Point[])=>points.map(([lng,lat])=>[+lng.toFixed(5),+lat.toFixed(5)]);
+const roadFingerprint=(route:Point[],points:Point[])=>digest(JSON.stringify([route,roundedPoints(points)]));
+function roadSignature(payload:string){
+ const secret=process.env.ROUTING_SIGNING_SECRET||process.env.DATABASE_URL;
+ if(!secret)fail(503,'Marshrutni tasdiqlash uchun server sozlamasi yetishmaydi.');
+ return createHmac('sha256',secret!).update('elogistika-road-v1:'+payload).digest('base64url');
+}
+function signRoad(route:RoadRoute,points:Point[],userId:string){
+ const payload=Buffer.from(JSON.stringify({hash:roadFingerprint(route.route,points),km:route.distance_km,userId,until:Date.now()+3600000})).toString('base64url');
+ return payload+'.'+roadSignature(payload);
+}
+function verifyRoad(token:string,geometry:Point[],points:Point[],userId:string){
+ const [payload,signature,extra]=token.split('.');
+ if(!payload||!signature||extra||!safeEqualText(signature,roadSignature(payload)))fail(400,'Marshrut tasdig‘i noto‘g‘ri. Yo‘lni qayta hisoblang.');
+ const data=z.object({hash:z.string(),km:z.number().positive().max(10000),userId:z.string(),until:z.number()}).parse(JSON.parse(Buffer.from(payload,'base64url').toString()));
+ if(data.userId!==userId||data.hash!==roadFingerprint(geometry,points))fail(400,'Marshrut yoki nuqtalar o‘zgargan. Yo‘lni qayta hisoblang.');
+ if(data.until<Date.now())fail(400,'Marshrut tasdig‘i eskirgan. Birinchi qadamda yo‘lni qayta hisoblang.');
+ return data.km;
+}
+async function osrmRoutes(points:Point[]):Promise<RoadRoute[]>{
+ const base=(process.env.ROUTING_BASE_URL||'https://router.project-osrm.org').replace(/\/+$/,'');
+ const key=base+JSON.stringify(roundedPoints(points));
+ const cached=routeCache.get(key);
+ if(cached&&cached.until>Date.now())return cached.routes;
+ if(cached){routeCache.delete(key);routeCacheBytes-=cached.bytes;}
+ const coordinates=roundedPoints(points).map(point=>point.join(',')).join(';');
+ const url=new URL(base+'/route/v1/driving/'+coordinates);
+ if(url.protocol!=='https:')fail(503,'ROUTING_BASE_URL HTTPS manzil bo‘lishi kerak.');
+ url.search=new URLSearchParams({alternatives:points.length===2?'3':'false',steps:'false',overview:'full',geometries:'geojson',radiuses:points.map(()=>'1000').join(';')}).toString();
+ let response:Response;
+ try{response=await fetch(url,{signal:AbortSignal.timeout(18000),redirect:'error'});}
+ catch{ return fail(502,'Marshrut xizmati javob bermadi. Qayta hisoblang yoki Yandex usulini tanlang.'); }
+ if(!response.ok)fail(502,'Marshrut xizmati vaqtincha ishlamayapti. Qayta urinib ko‘ring.');
+ if(!response.body)fail(502,'Marshrut xizmati bo‘sh javob qaytardi.');
+ const reader=response.body!.getReader(),chunks:Uint8Array[]=[];let total=0;
+ try{
+  while(true){
+   const {done,value}=await reader.read();if(done)break;
+   total+=value.byteLength;
+   if(total>4*1024*1024){await reader.cancel();fail(502,'Marshrut javobi juda katta. Oraliq nuqtalarni kamaytiring.');}
+   chunks.push(value);
+  }
+ }catch(error){if(error instanceof HttpError)throw error;return fail(502,'Marshrut javobi uzildi. Qayta hisoblang.');}
+ let data:any;
+ try{data=JSON.parse(Buffer.concat(chunks).toString());}
+ catch{return fail(502,'Marshrut xizmati javobi o‘qilmadi.');}
+ if(!data||data.code!=='Ok'||!Array.isArray(data.routes))fail(422,'Bu nuqtalar orasida avtomobil yo‘li topilmadi.');
+ const routes:RoadRoute[]=[],seen=new Set<string>();
+ for(const item of data.routes.slice(0,3)){
+  if(!Number.isFinite(item.distance)||item.distance<100||item.distance>10000000)continue;
+  try{
+   const road=roadRoute(item.geometry?.coordinates,points);
+   const id=digest(JSON.stringify(road.route)).slice(0,20);
+   const km=Math.round(item.distance/100)/10;
+   if(seen.has(String(km)))continue;
+   seen.add(String(km));
+   routes.push({...road,route_id:id,distance_km:km,duration_seconds:Number.isFinite(item.duration)?item.duration:undefined});
+  }catch{ /* Ignore provider geometry that does not cover the requested stops. */ }
+ }
+ if(!routes.length)fail(422,'Nuqtalarni yo‘lga yaqinroq qo‘ying va qayta hisoblang.');
+ const bytes=Buffer.byteLength(JSON.stringify(routes));
+ const replaced=routeCache.get(key);
+ if(replaced){routeCacheBytes-=replaced.bytes;routeCache.delete(key);}
+ while(routeCache.size&&(routeCache.size>=200||routeCacheBytes+bytes>16*1024*1024)){
+  const oldest=routeCache.keys().next().value!;
+  routeCacheBytes-=routeCache.get(oldest)!.bytes;routeCache.delete(oldest);
+ }
+ if(bytes<=16*1024*1024){routeCache.set(key,{until:Date.now()+86400000,bytes,routes});routeCacheBytes+=bytes;}
+ return routes;
+}
+
 export async function handler(req:IncomingMessage & {body?:unknown},res:ServerResponse){
  res.setHeader('Content-Type','application/json; charset=utf-8');res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');
   const url=new URL(req.url||'/', 'http://localhost');const action=url.searchParams.get('action')||(url.pathname==='/api/dispatch-clock'?'dispatch-cron':'config');const method=req.method||'GET';
@@ -213,9 +286,18 @@ export async function handler(req:IncomingMessage & {body?:unknown},res:ServerRe
       return reply(await session(sql,rows[0]),201);
     }
       const credential=loginSchema.parse(b.login||b.phone),rawPassword=z.string().min(4).max(128).parse(b.password);
-      if(testLoginEnabled()&&credential.toLowerCase()===TEST_LOGIN){
+      if(credential.toLowerCase()===TEST_LOGIN){
+       if(!testLoginEnabled())fail(403,'Sinov hisobi serverda yoqilmagan.');
        await limit(sql,'auth-test:'+digest(ip),10,900);if(!safeEqualText(rawPassword,TEST_PASSWORD))fail(401,'Login yoki parol noto‘g‘ri.');
-       const passwordHash=await hashPassword(TEST_PASSWORD),rows=await sql`INSERT INTO users(phone,password_hash,name,role,phone_verified_at,onboarding_complete,verified,admin) VALUES(${TEST_PHONE},${passwordHash},'Sinov foydalanuvchi','shipper',now(),true,false,false) ON CONFLICT(phone) WHERE phone<>'' DO UPDATE SET password_hash=EXCLUDED.password_hash,name=EXCLUDED.name,role='shipper',phone_verified_at=COALESCE(users.phone_verified_at,now()),onboarding_complete=true,admin=false RETURNING *`;
+       const passwordHash=await hashPassword(TEST_PASSWORD);
+       // A stable primary key also serializes first logins on older databases.
+       await sql`INSERT INTO users(id,phone,password_hash,name,role,phone_verified_at,onboarding_complete,verified,admin)
+        SELECT '4550a5d8-a678-49a9-990b-d2636f5b6001'::uuid,${TEST_PHONE},${passwordHash},'Sinov foydalanuvchi','shipper',now(),true,false,false
+        WHERE NOT EXISTS(SELECT 1 FROM users WHERE phone=${TEST_PHONE}) ON CONFLICT DO NOTHING`;
+       const rows=await sql`UPDATE users SET password_hash=${passwordHash},phone_verified_at=coalesce(phone_verified_at,now()),onboarding_complete=true,admin=false
+        WHERE id=(SELECT id FROM users WHERE phone=${TEST_PHONE} AND telegram_id IS NULL ORDER BY created_at,id LIMIT 1)
+        AND NOT suspended RETURNING *`;
+       if(!rows.length)fail(403,'Sinov hisobi cheklangan yoki boshqa profilga ulangan.');
        return reply(await session(sql,rows[0]));
       }
       const phone=phoneSchema.parse(credential),password=passwordSchema.parse(rawPassword);await limit(sql,'auth-phone:'+digest(phone),10,900);const rows=await sql`SELECT * FROM users WHERE phone=${phone}`;
@@ -375,6 +457,12 @@ export async function handler(req:IncomingMessage & {body?:unknown},res:ServerRe
     }
    }
   const user=await actor(req,sql);
+  if(action==='routes'&&method==='POST'){
+   const {points}=z.object({points:z.array(pointSchema).min(2).max(32)}).parse(await readBody(req));
+   await limit(sql,'routes:'+user.id,30,60);
+   const routes=await osrmRoutes(points);
+   return reply({routes:routes.map(route=>({...route,route_token:signRoad(route,points,user.id)}))});
+  }
   if(['preferences','booking-terms','trip-update','trip-card','trip-photo','trip-handover','listing-edit'].includes(action)){
    if(method!=='GET')await limit(sql,'dispatch:'+user.id,30,60);
    const result=await dispatchRequest(sql,action,method,url,user,max=>readBody(req,max),telegramSend,fail);
@@ -419,6 +507,8 @@ export async function handler(req:IncomingMessage & {body?:unknown},res:ServerRe
     if(handling.drop_from&&Date.parse(handling.drop_from)<when)fail(400,'Tushirish vaqti jo‘nash vaqtidan oldin bo‘lmasin.');
     if(!b.route_geometry)fail(400,'Avtomobil marshrutini hisoblang va qayta yuboring.');
     const r=(()=>{try{return roadRoute(b.route_geometry,listingRoutePoints(b));}catch(error){return fail(400,error instanceof Error?error.message:'Marshrut noto‘g‘ri.');}})();
+    const {route_token}=z.object({route_token:z.string().max(2000).optional()}).parse(payload);
+    if(route_token)r.distance_km=verifyRoad(route_token,r.route,listingRoutePoints(b),user.id);
     const expiry=new Date(when+48*3600000).toISOString();
    const rows=await sql`INSERT INTO listings(id,owner_id,kind,title,origin,destination,pickup,dropoff,position,stops,route_guides,cargo_lots,route,route_kind,distance_km,weight,volume,length,free_weight,free_volume,free_length,body,vehicle,payment,payment_term,price,departure,expires_at,dogruz,urgent,description,plate,loading,temp_min,temp_max,handling,private_handling) VALUES(${b.id},${user.id},${b.kind},${b.title},${b.origin},${b.destination},${JSON.stringify(b.pickup)}::jsonb,${JSON.stringify(b.dropoff)}::jsonb,${JSON.stringify(b.pickup)}::jsonb,${JSON.stringify(b.stops||[{label:b.origin,point:b.pickup,note:''},{label:b.destination,point:b.dropoff,note:''}])}::jsonb,${JSON.stringify(b.route_guides||[])}::jsonb,${JSON.stringify(b.kind==='cargo'?listingLots(b):[])}::jsonb,${JSON.stringify(r.route)}::jsonb,${r.route_kind},${r.distance_km},${b.weight},${b.volume},${b.length},${b.weight},${b.volume},${b.length},${b.body},${b.vehicle},${b.payment},${b.payment_term},${b.price},${b.departure},${expiry},${b.dogruz},${b.urgent},${b.description},${b.plate},${b.loading},${b.temp_min},${b.temp_max},${JSON.stringify(handling)}::jsonb,${JSON.stringify(private_handling)}::jsonb) ON CONFLICT(id) DO NOTHING RETURNING *`;
     if(!rows.length)fail(409,'E’lon allaqachon yozilgan. Ro‘yxatni yangilang.');
@@ -531,7 +621,13 @@ export async function handler(req:IncomingMessage & {body?:unknown},res:ServerRe
   if(e instanceof z.ZodError)return reply({error:e.issues.map(i=>`${i.path.join('.')}: ${i.message}`).join('; ')},400);
   if(e instanceof SyntaxError)return reply({error:'JSON formati noto‘g‘ri.'},400);
   const msg=e instanceof Error?e.message:'';const known:Record<string,string>={QUOTE_EXPIRED:'Taklif muddati tugagan. Yangi narx va vaqt yuboring.',PHOTO_LIMIT:'Bu reys uchun rasm limiti to‘ldi.',CAPACITY:'Tanlangan yo‘l segmentida mashina sig‘imi yetarli emas.',ROUTE:'Bekatlar mashina yo‘nalishiga yoki ularning ketma-ketligiga mos emas.',DEPARTURE:'Yuk va mashina jo‘nash vaqtlari 24 soatdan ko‘p farq qiladi.',FORBIDDEN:'Bu amal uchun ruxsat yo‘q.',CONFLICT:'Holat o‘zgargan. Ma’lumotlarni yangilang.',UNAVAILABLE:'E’lon band, yopilgan yoki muddati tugagan.',NOT_FOUND:'Ma’lumot topilmadi.',INCOMPATIBLE:'Kuzov, yuklash usuli, harorat yoki to‘lov shakli mos emas.',ACTIVE_BOOKING:'Avval faol buyurtmalarni yakunlang yoki bekor qiling.'};
-  const key=Object.keys(known).find(k=>new RegExp(`\\b${k}\\b`).test(msg));if(key)return reply({error:known[key]},409);
+  const dbCode=String((e as {code?:string}).code||'');
+  const key=dbCode==='P0001'&&Object.hasOwn(known,msg.trim())?msg.trim():undefined;
+  if(key)return reply({error:known[key]},409);
+  if(dbCode==='42P10'){
+   console.error('Database index mismatch',{action,code:dbCode,message:msg.slice(0,400)});
+   return reply({error:'Bazada kerakli noyob indeks mavjud emas. Neon migratsiyalarini qo‘llang.',code:'DATABASE_INDEX_MISSING'},503);
+  }
    if (['42P01', '42703'].includes(String((e as {code?: string}).code || ''))) {
     return reply({
      error: "Neon baza sxemasi eski. GitHub Actions'dagi Neon database migratsiyasini ishga tushiring."

@@ -136,7 +136,7 @@ export default function LogisticsMap({items,selected,onSelect,dark}:{items:Listi
   setRouteFailed(false);
   if(!selected||selected.route.length<2)return;
   let active=true;
-  const draw=(points:Point[])=>{if(!active)return;const feature=new ymaps.YMapFeature({id:'selected-route',geometry:{type:'LineString',coordinates:points},style:{stroke:[{color:'#0967d8',width:6}],simplificationRate:0}});route.current=feature;instance.addChild(feature);instance.update({location:{bounds:routeBounds(points),duration:600,easing:'ease-in-out'}});};
+  const draw=(points:Point[])=>{if(!active)return;const feature=new ymaps.YMapFeature({id:'selected-route',geometry:{type:'LineString',coordinates:points},style:{stroke:[{color:'#0967d8',width:7,opacity:1}],simplificationRate:0}});route.current=feature;instance.addChild(feature);instance.update({location:{bounds:routeBounds(points),duration:600,easing:'ease-in-out'}});};
   setMessage('');
   if(selected.route_kind==='road')draw(selected.route);
   else buildRoadRoute(String(import.meta.env.VITE_YANDEX_MAPS_API_KEY||'').trim(),roadWaypoints(listingStops(selected),selected.route_guides||[])).then(result=>draw(result.route)).catch(error=>{if(active){setMessage(error.message);setRouteFailed(true);}});
