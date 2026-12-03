@@ -8,6 +8,17 @@ Yuk egalari, haydovchilar va dispetcherlar uchun xarita asosidagi veb-ilova va T
 
 ## 1. Papkada nima bor?
 
+### E’lonni xaritada ko‘rish
+
+- E’lon saqlangach uning turi avtomatik tanlanadi, qidiruv filtrlari tozalanadi va e’lon kartochkasi xaritada ochiladi. Natijalar serverdan keshlanmagan so‘rov orqali yangilanadi; avvalgi filtr javobi yangi holatni almashtirmaydi.
+- Yuklar to‘q sariq, transportlar ko‘k belgi bilan ajratiladi. Belgida narx, sig‘im va yo‘nalish ko‘rinadi. Belgini bosing: kartochkada jo‘nash vaqti, kuzov turi, saqlash va tafsilotlarni ochish tugmalari bor.
+- Bir joydagi e’lonlar son bilan guruhlanadi. Guruhni bossangiz shu joydagi e’lonlarning tanlash ro‘yxati ochiladi. Bir xil koordinatadagi e’lonlar maksimal yaqinlashtirishda ham tanlanadi.
+- Xaritaning kengaytirish belgisi barcha yuklangan e’lonlarni ekranga sig‘diradi. Ro‘yxat sahifalangan bo‘lsa, filtr panelidagi **Yana e’lonlarni ko‘rsatish** tugmasidan foydalaning.
+- **Yuklar / Mashinalar** tanlovi shu brauzer oynasida eslab qolinadi. Oldingi versiyada joylangan yuk ko‘rinmasa, **Yuklar → Filtrlarni tozalash**ni tanlang; yoki **Reyslarim**dan e’lonni xaritada oching.
+- Telefon raqami umumiy xarita belgilariga chiqarilmaydi; aloqa olish avvalgi avtorizatsiya qoidalari bo‘yicha tafsilotlar oynasida bajariladi.
+
+2026-12-03 dagi ushbu UI o‘zgarishlari uchun lokal test, build va brauzer sinovi ishga tushirilmadi. `tests/listing-flow.test.cjs` ichida saqlangan e’lonni callback orqali qaytarish, eski so‘rovni rad etish, filtrni almashtirish, marker va guruhlar bo‘yicha CI regressiya tekshiruvlari qo‘shildi.
+
 ```text
 E-Logistika/
 ├── api/

@@ -50,7 +50,7 @@ const listingSteps=[
  {label:'Yuk yoki transport',icon:Package},
  {label:'To‘lov va tekshirish',icon:Wallet}
 ];
-export function ListingForm({user,demo,seed,onCreated}:{user:User|null;demo:boolean;seed?:{item:Listing;reverse:boolean};onCreated:()=>void}){
+export function ListingForm({user,demo,seed,onCreated}:{user:User|null;demo:boolean;seed?:{item:Listing;reverse:boolean};onCreated:(item:Listing)=>void}){
  const source=seed?.item;
  const [stops,setStops]=useState<Stop[]>(()=>source?(seed?.reverse?[...listingStops(source)].reverse():listingStops(source)):[{label:'Toshkent',point:cities.Toshkent,note:''},{label:'Samarqand',point:cities.Samarqand,note:''}]);
  const [guides,setGuides]=useState<RouteGuide[]>(seed?.reverse?[]:source?.route_guides||[]);
@@ -145,9 +145,9 @@ export function ListingForm({user,demo,seed,onCreated}:{user:User|null;demo:bool
    if(demo)throw new Error('Demo rejimda e’lon saqlanmaydi. Neon bazasini ulang.');
    if(!user)throw new Error('E’lon berish uchun hisobingizga kiring.');
    if(routeReady!==currentRouteKey)throw new Error('Joylash uchun yo‘l marshrutini hisoblang. Qoralama saqlangan.');
-   submitting.current=true;setBusy(true);await api('listings','POST',payload());
+   submitting.current=true;setBusy(true);const {item}=await api<{item:Listing}>('listings','POST',payload());
    try{localStorage.removeItem('elogistika-draft-'+user.id);}catch{}
-   setRestored(false);onCreated();
+   setRestored(false);onCreated(item);
   }catch(e){setError(listingError(e));}finally{submitting.current=false;setBusy(false);}
  }
  return <form ref={formRef} onSubmit={submit} className="listing-form"><fieldset disabled={busy} className="form-stack listing-fields">

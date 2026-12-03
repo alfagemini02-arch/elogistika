@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { LocateFixed, Minus, Plus, Layers, MapPin } from 'lucide-react';
-import { type Listing, type Point } from './domain';
+import { LocateFixed, Minus, Plus, Layers, MapPin, Truck, Package, X, Bookmark, ArrowUpRight, Weight, CalendarDays, Maximize2, ShieldCheck } from 'lucide-react';
+import { bodies, money, prettyDate, type Listing, type Point } from './domain';
 
 import { loadYandexMaps, markerContent, routeBounds, type YandexApi, type YEntity, type YMapInstance } from './yandex';
 import { buildRoadRoute, roadWaypoints } from './yandexRoute';
@@ -10,25 +10,44 @@ export { loadYandexMaps, type YandexApi } from './yandex';
 type BorderGeometry={type:'Polygon';coordinates:Point[][]}|{type:'MultiPolygon';coordinates:Point[][][]};
 type BorderCollection={features?:{geometry?:BorderGeometry}[]};
 
-type MapCluster={position:Point;count:number};
-const markerPosition=(item:Listing)=>item.kind==='truck'?item.position:item.pickup;
+type MapCluster={position:Point;count:number;ids:string[];besideSelected:boolean};
+const validPoint=(point:unknown):point is Point=>Array.isArray(point)&&point.length===2&&point.every(Number.isFinite);
+const markerPosition=(item:Listing)=>item.kind==='truck'&&validPoint(item.position)?item.position:item.pickup;
 
-function groupMarkers(items:Listing[],selectedId:string|undefined,zoom:number){
+function markerCaption(item:Listing){return `${item.kind==='truck'?'Mashina':'Yuk'}: ${item.origin} → ${item.destination}. ${item.title}. ${item.kind==='truck'?item.free_weight:item.weight} t. ${item.price?money(item.price)+' so‘m':'Narx kelishiladi'}`;}
+function paintMarker(button:HTMLButtonElement,item:Listing){
+ button.title=markerCaption(item);button.setAttribute('aria-label',button.title);button.replaceChildren();
+ const head=document.createElement('span');head.className='map-pin-head';
+ const icon=document.createElementNS('http://www.w3.org/2000/svg','svg');
+ for(const [key,value] of Object.entries({viewBox:'0 0 24 24',fill:'none',stroke:'currentColor','stroke-width':'1.8','aria-hidden':'true'}))icon.setAttribute(key,value);
+ const path=document.createElementNS('http://www.w3.org/2000/svg','path');
+ path.setAttribute('d',item.kind==='truck'?'M3 5h11v12H3z M14 9h4l3 4v4h-7 M5 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0 M15 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0':'m12 3 9 5-9 5-9-5 9-5z M3 8v9l9 5 9-5V8 M12 13v9 M7 5l10 5');
+ icon.appendChild(path);head.appendChild(icon);
+ const price=document.createElement('strong');price.textContent=item.price?money(item.price)+' so‘m':'Kelishiladi';head.appendChild(price);
+ const info=document.createElement('span');info.className='map-pin-info';info.textContent=`${item.kind==='truck'?item.free_weight:item.weight} t · ${item.origin} → ${item.destination}`;
+ button.append(head,info);
+}
+
+export function groupMarkers(items:Listing[],selectedId:string|undefined,zoom:number){
  const clusters=new Map<string,MapCluster>();
- if(zoom>=11)return {individual:items,clusters};
- const size=.65*2**(6-zoom),cells=new Map<string,Listing[]>(),individual:Listing[]=[];
+ const scale=256*2**zoom,cells=new Map<string,Listing[]>(),individual:Listing[]=[];
  for(const item of items){
-  if(item.id===selectedId){individual.push(item);continue;}
+  if(!validPoint(markerPosition(item)))continue;
   const [lng,lat]=markerPosition(item);
-  const cell=zoom+':'+Math.floor(lng/size)+':'+Math.floor(lat/size);
+  const sine=Math.sin(Math.max(-85,Math.min(85,lat))*Math.PI/180);
+  const x=(lng+180)/360*scale,y=(.5-Math.log((1+sine)/(1-sine))/(4*Math.PI))*scale;
+  const cell=zoom+':'+Math.floor(x/160)+':'+Math.floor(y/80);
   const group=cells.get(cell);
   if(group)group.push(item);else cells.set(cell,[item]);
  }
  for(const [cell,members] of cells){
   if(members.length===1){individual.push(members[0]);continue;}
+  const selected=members.find(item=>item.id===selectedId);
+  if(selected)individual.push(selected);
+  const others=members.filter(item=>item.id!==selectedId);
   const center:Point=[0,0];
-  for(const member of members){const [lng,lat]=markerPosition(member);center[0]+=lng;center[1]+=lat;}
-  clusters.set(cell,{position:[center[0]/members.length,center[1]/members.length],count:members.length});
+  for(const member of others){const [lng,lat]=markerPosition(member);center[0]+=lng;center[1]+=lat;}
+  clusters.set(cell,{position:[center[0]/others.length,center[1]/others.length],count:others.length,ids:others.map(item=>item.id),besideSelected:!!selected});
  }
  return {individual,clusters};
 }
@@ -49,12 +68,17 @@ function loadUzbekistanBorder(){
 }
 
 
-export default function LogisticsMap({items,selected,onSelect,dark}:{items:Listing[];selected:Listing|null;onSelect:(item:Listing)=>void;dark:boolean}){
+type MapProps={items:Listing[];selected:Listing|null;onSelect:(item:Listing)=>void;dark:boolean;feedKey?:string;ownerId?:string;showCard?:boolean;saved?:boolean;onSave?:()=>void;onOpenDetails?:()=>void;onDismiss?:()=>void;detailError?:string;onRetryDetails?:()=>void};
+export default function LogisticsMap({items,selected,onSelect,dark,feedKey='',ownerId,showCard=true,saved=false,onSave,onOpenDetails,onDismiss,detailError,onRetryDetails}:MapProps){
  const root=useRef<HTMLDivElement>(null),map=useRef<YMapInstance|null>(null),api=useRef<YandexApi|null>(null);
  const markers=useRef(new Map<string,{entity:YEntity;button:HTMLButtonElement;item:Listing;position:Point;active:boolean}>());
  const clusterMarkers=useRef(new Map<string,{entity:YEntity;button:HTMLButtonElement;cluster:MapCluster}>());
  const [zoomBand,setZoomBand]=useState(6),zoomBandRef=useRef(6);
- const grouped=useMemo(()=>groupMarkers(items,selected?.id,zoomBand),[items,selected?.id,zoomBand]);
+ const validItems=useMemo(()=>items.filter(item=>validPoint(markerPosition(item))),[items]);
+ const grouped=useMemo(()=>groupMarkers(validItems,selected?.id,zoomBand),[validItems,selected?.id,zoomBand]);
+ const [clusterIds,setClusterIds]=useState<string[]>([]);
+ const clusterItems=useMemo(()=>validItems.filter(item=>clusterIds.includes(item.id)),[validItems,clusterIds]);
+ const autoFitKey=useRef<string|null>(null);
  const route=useRef<YEntity|null>(null),scheme=useRef<YEntity|null>(null),latest=useRef({onSelect,dark});latest.current={onSelect,dark};
  const [ready,setReady]=useState(false),[message,setMessage]=useState(''),[mapAttempt,retryMap]=useState(0),[routeAttempt,retryRoute]=useState(0),[routeFailed,setRouteFailed]=useState(false);
 
@@ -82,6 +106,26 @@ export default function LogisticsMap({items,selected,onSelect,dark}:{items:Listi
   return()=>{active=false;setReady(false);markers.current.clear();clusterMarkers.current.clear();route.current=null;scheme.current=null;map.current?.destroy?.();map.current=null;api.current=null;if(root.current)root.current.replaceChildren();};
  },[mapAttempt]);
 
+ useEffect(()=>{setClusterIds([]);},[selected?.id,feedKey]);
+ useEffect(()=>{
+  if(!ready||!map.current||!root.current)return;
+  const updateMargins=()=>{
+   const width=root.current?.clientWidth||window.innerWidth,height=root.current?.clientHeight||window.innerHeight;
+   const card=!!selected||clusterItems.length>0;
+   const margin=width<760?[card?24:190,55,card?Math.min(310,height*.48):45,24]
+    :width<1150?[40,75,card?Math.min(300,height*.45):50,Math.min(370,width*.4)]
+    :[45,card?400:90,65,370];
+   map.current?.update({margin});
+  };
+  updateMargins();window.addEventListener('resize',updateMargins);
+  return()=>window.removeEventListener('resize',updateMargins);
+ },[ready,selected?.id,clusterItems.length]);
+ const fitAll=()=>{const points=validItems.map(markerPosition);if(points.length)map.current?.update({location:{bounds:routeBounds(points),duration:350}});};
+ useEffect(()=>{
+  if(!ready||selected||!validItems.length||autoFitKey.current===feedKey)return;
+  autoFitKey.current=feedKey;fitAll();
+ },[ready,selected?.id,validItems,feedKey]);
+
  useEffect(()=>{
   if(!ready||!map.current||!api.current)return;
   const instance=map.current,ymaps=api.current;
@@ -92,39 +136,42 @@ export default function LogisticsMap({items,selected,onSelect,dark}:{items:Listi
   for(const item of grouped.individual){
    const position=markerPosition(item);
    const active=selected?.id===item.id;
-   const caption=item.origin+' → '+item.destination+'\n'+item.title;
+   const caption=markerCaption(item);
    const previous=markers.current.get(item.id);
    if(previous){
-    if(previous.button.title!==caption){previous.button.title=caption;previous.button.setAttribute('aria-label',caption);}
-    if(previous.active!==active){previous.button.classList.toggle('active',active);previous.active=active;previous.entity.update?.({zIndex:active?2200:1800});}
+    if(previous.button.title!==caption)paintMarker(previous.button,item);
+    if(previous.active!==active){previous.button.classList.toggle('active',active);previous.button.setAttribute('aria-pressed',String(active));previous.active=active;previous.entity.update?.({zIndex:active?2200:1800});}
     if(previous.position[0]!==position[0]||previous.position[1]!==position[1]){previous.entity.update?.({coordinates:position});previous.position=position;}
     previous.item=item;continue;
    }
-   const button=document.createElement('button');button.type='button';button.className=`yandex-marker ${item.kind}${selected?.id===item.id?' active':''}`;
-   button.setAttribute('aria-label',`${item.kind==='truck'?'Mashina':'Yuk'}: ${item.origin} — ${item.destination}`);
-   button.title=`${item.origin} → ${item.destination}\n${item.title}`;button.textContent=item.kind==='truck'?'🚚':'◆';
+   const button=document.createElement('button');button.type='button';button.className=`map-listing-pin ${item.kind}${active?' active':''}`;
+   button.setAttribute('aria-pressed',String(active));
+   paintMarker(button,item);
    button.addEventListener('click',event=>{event.stopPropagation();const entry=markers.current.get(item.id);if(entry)latest.current.onSelect(entry.item);});
-   const marker=new ymaps.YMapMarker({coordinates:position,zIndex:selected?.id===item.id?2200:1800,hideOutsideViewport:true},markerContent(button));
+   const content=markerContent(button);button.style.transform='translate(-50%, calc(-100% - 8px))';
+   const marker=new ymaps.YMapMarker({coordinates:position,zIndex:active?2200:1800,hideOutsideViewport:true},content);
    instance.addChild(marker);markers.current.set(item.id,{entity:marker,button,item,position,active});
   }
   for(const [id,entry] of clusterMarkers.current){
    if(!grouped.clusters.has(id)){instance.removeChild(entry.entity);clusterMarkers.current.delete(id);}
   }
   for(const [id,cluster] of grouped.clusters){
-   const previous=clusterMarkers.current.get(id),label=cluster.count+' ta e’lon. Yaqinlashtirish';
+   const previous=clusterMarkers.current.get(id),label=cluster.count+' ta e’lon. Ro‘yxatni ochish';
    if(previous){
-    if(previous.cluster.count!==cluster.count){previous.button.textContent=String(cluster.count);previous.button.setAttribute('aria-label',label);}
+    if(previous.cluster.count!==cluster.count){previous.button.textContent=cluster.count+' ta e’lon';previous.button.setAttribute('aria-label',label);}
+    previous.button.style.top=cluster.besideSelected?'20px':'0';
     if(previous.cluster.position.some((coordinate,index)=>coordinate!==cluster.position[index]))previous.entity.update?.({coordinates:cluster.position});
     previous.cluster=cluster;continue;
    }
    const button=document.createElement('button');
-   button.type='button';button.className='map-marker-cluster';button.textContent=String(cluster.count);button.setAttribute('aria-label',label);
+   button.type='button';button.className='map-marker-cluster';button.textContent=cluster.count+' ta e’lon';button.setAttribute('aria-label',label);
    button.onclick=event=>{
     event.stopPropagation();
     const entry=clusterMarkers.current.get(id);
-    if(entry)instance.update({location:{center:entry.cluster.position,zoom:Math.min(11,instance.zoom+2),duration:280}});
+    if(entry){setClusterIds(entry.cluster.ids);instance.update({location:{center:entry.cluster.position,zoom:Math.min(18,instance.zoom+1),duration:280}});}
    };
    const entity=new ymaps.YMapMarker({coordinates:cluster.position,zIndex:1850,hideOutsideViewport:true},markerContent(button));
+   button.style.top=cluster.besideSelected?'20px':'0';
    instance.addChild(entity);clusterMarkers.current.set(id,{entity,button,cluster});
   }
  },[grouped,selected?.id,ready]);
@@ -134,13 +181,14 @@ export default function LogisticsMap({items,selected,onSelect,dark}:{items:Listi
   const instance=map.current,ymaps=api.current;
   if(route.current){instance.removeChild(route.current);route.current=null;}
   setRouteFailed(false);
-  if(!selected||selected.route.length<2)return;
+  if(!selected)return;
+  if(selected.route.length<2){if(validPoint(markerPosition(selected)))instance.update({location:{center:markerPosition(selected),zoom:11,duration:350}});return;}
   let active=true;
   const draw=(points:Point[])=>{if(!active)return;const feature=new ymaps.YMapFeature({id:'selected-route',geometry:{type:'LineString',coordinates:points},style:{stroke:[{color:'#0967d8',width:7,opacity:1}],simplificationRate:0}});route.current=feature;instance.addChild(feature);instance.update({location:{bounds:routeBounds(points),duration:600,easing:'ease-in-out'}});};
   setMessage('');
   if(selected.route_kind==='road')draw(selected.route);
   else buildRoadRoute(String(import.meta.env.VITE_YANDEX_MAPS_API_KEY||'').trim(),roadWaypoints(listingStops(selected),selected.route_guides||[])).then(result=>draw(result.route)).catch(error=>{if(active){setMessage(error.message);setRouteFailed(true);}});
-  return()=>{active=false;};
+  return()=>{active=false;if(map.current===instance&&route.current){instance.removeChild(route.current);route.current=null;}};
  },[selected?.id,selected?.route,selected?.route_kind,ready,routeAttempt]);
 
  useEffect(()=>{if(ready)scheme.current?.update?.({theme:dark?'dark':'light'});},[dark,ready]);
@@ -149,7 +197,18 @@ export default function LogisticsMap({items,selected,onSelect,dark}:{items:Listi
  const locate=()=>{if(!navigator.geolocation){setMessage('Bu qurilmada GPS mavjud emas.');return;}navigator.geolocation.getCurrentPosition(position=>{map.current?.update({location:{center:[position.coords.longitude,position.coords.latitude],zoom:12,duration:500,easing:'ease-in-out'}});setMessage('');},()=>setMessage('Joylashuv ruxsati berilmadi yoki GPS topilmadi.'),{timeout:15000,enableHighAccuracy:true});};
 
  return <div className="map-area"><div ref={root} className="map-canvas" aria-label="Yandex xaritasidagi O‘zbekiston logistika e’lonlari"/>
-  <div className="map-controls"><button aria-label="Xaritani yaqinlashtirish" onClick={()=>changeZoom(1)}><Plus size={20}/></button><button aria-label="Xaritani uzoqlashtirish" onClick={()=>changeZoom(-1)}><Minus size={20}/></button><span/><button aria-label="Mening joylashuvim" onClick={locate}><LocateFixed size={20}/></button><button aria-label="O‘zbekistonni ko‘rsatish" onClick={()=>map.current?.update({location:{center:[66.8,40.7],zoom:6.2,duration:500}})}><Layers size={20}/></button></div>
+  <div className="map-controls"><button aria-label="Xaritani yaqinlashtirish" onClick={()=>changeZoom(1)}><Plus size={20}/></button><button aria-label="Xaritani uzoqlashtirish" onClick={()=>changeZoom(-1)}><Minus size={20}/></button><span/><button aria-label="Barcha topilgan e’lonlarni ko‘rsatish" disabled={!validItems.length} onClick={fitAll}><Maximize2 size={20}/></button><button aria-label="Mening joylashuvim" onClick={locate}><LocateFixed size={20}/></button><button aria-label="O‘zbekistonni ko‘rsatish" onClick={()=>map.current?.update({location:{center:[66.8,40.7],zoom:6.2,duration:500}})}><Layers size={20}/></button></div>
+  {selected&&showCard&&!clusterItems.length&&<section className={`map-listing-card ${selected.kind}`} aria-label="Xaritadagi e’lon kartochkasi">
+   <div className="map-card-top"><span className="map-card-type">{selected.kind==='cargo'?<Package size={17}/>:<Truck size={17}/>} {selected.kind==='cargo'?'Yuk e’loni':'Transport e’loni'}</span>{selected.owner_id===ownerId&&<span className="map-card-own">Sizning e’loningiz</span>}<button className="icon-button" aria-label="Xarita kartochkasini yopish" onClick={onDismiss}><X size={18}/></button></div>
+   <h2>{selected.title}</h2>
+   <div className="map-card-route"><div><i>A</i><span>{selected.origin}</span></div><div><i>B</i><span>{selected.destination}</span></div></div>
+   <div className="map-card-specs"><span><Weight size={15}/>{selected.kind==='truck'?selected.free_weight:selected.weight} t {selected.kind==='truck'?'bo‘sh':''}</span><span>{bodies[selected.body]}</span><span><CalendarDays size={15}/>{prettyDate(selected.departure)}</span></div>
+   {selected.verified&&<p className="map-card-verified"><ShieldCheck size={14}/> Profil tekshirilgan</p>}
+   {detailError?<div className="map-card-error" role="status">{detailError}<button className="text-button" onClick={onRetryDetails}>Qayta urinish</button></div>:!selected.route.length&&<p className="map-card-loading" role="status">Yo‘nalish yuklanmoqda…</p>}
+   <div className="map-card-price"><div><small>Taklif narxi</small><strong>{selected.price?money(selected.price):'Kelishiladi'}{selected.price>0&&<span> so‘m</span>}</strong></div>{onSave&&<button className="icon-button" aria-pressed={saved} aria-label={saved?'E’lonni saqlanganlardan olish':'E’lonni saqlash'} onClick={onSave}><Bookmark size={20} fill={saved?'currentColor':'none'}/></button>}</div>
+   <button className="primary full" onClick={onOpenDetails}>{selected.owner_id===ownerId?'E’lon tafsilotlari':'Ko‘rish va bog‘lanish'}<ArrowUpRight size={17}/></button>
+  </section>}
+  {clusterItems.length>0&&<section className="map-listing-card map-cluster-card" aria-label="Bir joydagi e’lonlar"><div className="map-card-top"><strong>Bu joyda {clusterItems.length} ta e’lon</strong><button className="icon-button" aria-label="Guruhni yopish" onClick={()=>setClusterIds([])}><X size={18}/></button></div><div className="map-cluster-list">{clusterItems.map(item=><button type="button" key={item.id} onClick={()=>{setClusterIds([]);onSelect(item);}}><span className={`listing-symbol ${item.kind}`}>{item.kind==='cargo'?<Package size={21}/>:<Truck size={21}/>}</span><span><strong>{item.origin} → {item.destination}</strong><small>{item.title} · {item.kind==='truck'?item.free_weight:item.weight} t</small><b>{item.price?money(item.price)+' so‘m':'Kelishiladi'}</b></span><ArrowUpRight size={16}/></button>)}</div></section>}
   {message&&<div className="map-warning" role="status"><MapPin size={16}/><span>{message}</span>{(!ready||routeFailed)&&<button type="button" className="text-button" onClick={()=>ready?retryRoute(n=>n+1):retryMap(n=>n+1)}>Qayta urinish</button>}<button aria-label="Xabarni yopish" onClick={()=>setMessage('')}>×</button></div>}
   <div className="map-legend"><span><i className="dot green"/>Mashina</span><span><i className="dot orange"/>Yuk</span><span className="route-legend">— Tanlangan yo'nalish</span></div>
  </div>;
