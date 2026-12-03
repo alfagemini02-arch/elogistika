@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Check, LocateFixed, MapPin, Plus, Route, Search, Trash2, Waypoints, Minus, Maximize2 } from 'lucide-react';
 import { api } from './client';
 import { routeBounds } from './yandex';
@@ -8,7 +8,7 @@ import { cities, distance, pointSchema, routePointsFromStops, type Point, type R
 export type { Stop } from './domain';
 
 import { type RoadRoute } from './roadRoute';
-type RoutePreview=RoadRoute;
+type RouteResult={key:string;attempt:number;choices:RoadRoute[];selected:RoadRoute};
 type EditMode='stops'|'guides';
 type Props={
  stops:Stop[];
@@ -25,18 +25,23 @@ export default function RouteEditor({stops,onChange,guides,onGuidesChange,demo=f
  const [error,setError]=useState(''),[busy,setBusy]=useState(false);
  const [routing,setRouting]=useState(false),[routeAttempt,setRouteAttempt]=useState(0);
  const selectedRouteId=useRef(initialRoute?.route_id);
- const [choices,setChoices]=useState<RoadRoute[]>([]);
+ const [routeResult,setRouteResult]=useState<RouteResult|null>(null);
  const lastDrag=useRef(0);
  const fitted=useRef(false);
- const [preview,setPreview]=useState<RoutePreview|null>(null),[ready,setReady]=useState(false),[mapAttempt,setMapAttempt]=useState(0),[mapError,setMapError]=useState('');
+ const [ready,setReady]=useState(false),[mapAttempt,setMapAttempt]=useState(0),[mapError,setMapError]=useState('');
  const [mode,setMode]=useState<EditMode>('stops'),[guideSegment,setGuideSegment]=useState(0),[editingGuide,setEditingGuide]=useState<number|null>(null);
- const root=useRef<HTMLDivElement>(null),map=useRef<any>(null),sdk=useRef<YandexApi|null>(null),entities=useRef<any[]>([]);
+ const root=useRef<HTMLDivElement>(null),map=useRef<any>(null),sdk=useRef<YandexApi|null>(null);
  const latest=useRef({stops,guides,active,mode,guideSegment,editingGuide,onChange,onGuidesChange});
  latest.current={stops,guides,active,mode,guideSegment,editingGuide,onChange,onGuidesChange};
  const searchRequest=useRef<AbortController|null>(null);
  const mounted=useRef(true),readyCallback=useRef(onReadyChange);readyCallback.current=onReadyChange;
  const pointKey=routeKey(routePointsFromStops(stops,guides));
+ // Invalidate geometry during render, before effects can paint an old road.
+ const currentResult=routeResult&&routeResult.key===pointKey&&routeResult.attempt===routeAttempt?routeResult:null;
+ const choices=currentResult?.choices||[];
+ const preview=currentResult?.selected||null;
  const currentKey=useRef(pointKey);currentKey.current=pointKey;
+ const currentAttempt=useRef(routeAttempt);currentAttempt.current=routeAttempt;
  const selectionKey=`${mode}:${active}:${guideSegment}:${editingGuide}`;
  const currentSelection=useRef(selectionKey);currentSelection.current=selectionKey;
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;searchRequest.current?.abort();};},[]);
@@ -71,8 +76,9 @@ export default function RouteEditor({stops,onChange,guides,onGuidesChange,demo=f
   latest.current.guides=next;latest.current.onGuidesChange(next);
  }
  function selectRoute(route:RoadRoute){
+  if(!currentResult||!currentResult.choices.includes(route))return;
   selectedRouteId.current=route.route_id;
-  setPreview(route);readyCallback.current?.(currentKey.current,route);
+  setRouteResult({...currentResult,selected:route});readyCallback.current?.(pointKey,route);
  }
  function focusStop(index:number){setMode('stops');setEditingGuide(null);setActive(index);map.current?.update({location:{center:latest.current.stops[index].point,zoom:13,duration:350}});}
  function insertAfter(index:number){
@@ -99,16 +105,16 @@ export default function RouteEditor({stops,onChange,guides,onGuidesChange,demo=f
    map.current=new ymaps.YMap(root.current,{location:{center:latest.current.stops[0].point,zoom:9}},[
     new ymaps.YMapDefaultSchemeLayer({}),new ymaps.YMapDefaultFeaturesLayer({}),
     new ymaps.YMapListener({layer:'any',onClick:(object:{type?:string}|undefined,event:{coordinates:Point})=>{
-     if(object?.type==='marker'||object?.type==='feature'||Date.now()-lastDrag.current<300)return;
+     if(object?.type==='marker'||Date.now()-lastDrag.current<300)return;
      choose(event.coordinates);
     }})
    ]);setReady(true);
   }).catch(e=>{if(alive)setMapError(e.message);});
-  return()=>{alive=false;entities.current=[];setReady(false);map.current?.destroy?.();map.current=null;sdk.current=null;};
+  return()=>{alive=false;setReady(false);map.current?.destroy?.();map.current=null;sdk.current=null;};
  },[mapAttempt]);
  useEffect(()=>{
   let alive=true;const controller=new AbortController();
-  setPreview(null);setChoices([]);setRouting(true);setError('');readyCallback.current?.(null);
+  setRouteResult(null);setRouting(true);setError('');readyCallback.current?.(null);
   const points=routePointsFromStops(stops,guides);
   if(points.slice(1).some((point,i)=>distance(points[i],point)<.05)){
    setRouting(false);setError('Yangi bekatni xaritadan yoki shahar ro‘yxatidan tanlang.');
@@ -117,46 +123,44 @@ export default function RouteEditor({stops,onChange,guides,onGuidesChange,demo=f
   const timer=setTimeout(()=>{
    const request=api<{routes:RoadRoute[]}>('routes','POST',{points},{},controller.signal).then(result=>result.routes);
    request.then(routes=>{
-    if(!alive||currentKey.current!==pointKey)return;
+    if(!alive||currentKey.current!==pointKey||currentAttempt.current!==routeAttempt)return;
     const result=routes.find(route=>route.route_id&&route.route_id===selectedRouteId.current)||routes[0];
     if(!result)throw new Error('Marshrut topilmadi.');
     selectedRouteId.current=result.route_id;
-    setChoices(routes);
-    setPreview(result);readyCallback.current?.(pointKey,result);
-   }).catch(e=>{if(alive&&currentKey.current===pointKey)setError(e instanceof Error?e.message:'Marshrut topilmadi. Qayta urinib ko‘ring.');})
-   .finally(()=>{if(alive)setRouting(false);});
+    setRouteResult({key:pointKey,attempt:routeAttempt,choices:routes,selected:result});readyCallback.current?.(pointKey,result);
+   }).catch(e=>{if(alive&&currentKey.current===pointKey&&currentAttempt.current===routeAttempt)setError(e instanceof Error?e.message:'Marshrut topilmadi. Qayta urinib ko‘ring.');})
+   .finally(()=>{if(alive&&currentKey.current===pointKey&&currentAttempt.current===routeAttempt)setRouting(false);});
   },350);
   return()=>{alive=false;clearTimeout(timer);controller.abort();};
  },[pointKey,routeAttempt]);
  useEffect(()=>{if(active>=stops.length)setActive(Math.max(0,stops.length-1));if(guideSegment>=stops.length-1)setGuideSegment(Math.max(0,stops.length-2));},[stops.length]);
- useEffect(()=>{
+ useLayoutEffect(()=>{
   if(!ready||!map.current||!sdk.current)return;
-  const instance=map.current,ymaps=sdk.current;entities.current.forEach(entity=>instance.removeChild(entity));entities.current=[];
-  for(const option of [...choices].sort((a,b)=>Number(a===preview)-Number(b===preview))){
-   const selected=option===preview;
+  const instance=map.current,ymaps=sdk.current,entities:any[]=[];
+  if(preview){
    const line=new ymaps.YMapFeature({
-    id:'route-editor-'+(option.route_id||'yandex'),
-    geometry:{type:'LineString',coordinates:option.route},
-    style:{stroke:[{color:selected?'#0967d8':'#66808f',width:selected?7:4,opacity:selected?1:.55}],simplificationRate:0},
-    onClick:()=>selectRoute(option)
+    id:'route-editor-road',
+    geometry:{type:'LineString',coordinates:preview.route},
+    style:{stroke:[{color:'#0967d8',width:7,opacity:1}],simplificationRate:0}
    });
-   instance.addChild(line);entities.current.push(line);
+   instance.addChild(line);entities.push(line);
+   if(!fitted.current){instance.update({location:{bounds:routeBounds(preview.route),duration:450}});fitted.current=true;}
   }
-  if(choices.length&&!fitted.current){instance.update({location:{bounds:routeBounds(choices.flatMap(route=>route.route)),duration:450}});fitted.current=true;}
   stops.forEach((stop,index)=>{
    const button=document.createElement('button');button.type='button';button.className='route-stop-marker'+(mode==='stops'&&index===active?' selected':'');
    button.textContent=index===0?'A':index===stops.length-1?'B':String(index);
    button.dataset.endpoint=index===0?'start':index===stops.length-1?'finish':'via';
    button.setAttribute('aria-label',button.textContent+' nuqta. Sudrab ko‘chirish mumkin.');
    button.onclick=event=>{event.stopPropagation();if(Date.now()-lastDrag.current>300)focusStop(index);};
-   const marker=new ymaps.YMapMarker({coordinates:stop.point,draggable:true,onDragEnd:(point:Point)=>dragStop(index,point),zIndex:mode==='stops'&&index===active?2300:1900},markerContent(button));instance.addChild(marker);entities.current.push(marker);
+   const marker=new ymaps.YMapMarker({coordinates:stop.point,draggable:true,onDragEnd:(point:Point)=>dragStop(index,point),zIndex:mode==='stops'&&index===active?2300:1900},markerContent(button));instance.addChild(marker);entities.push(marker);
   });
   guides.forEach((guide,index)=>{
    const button=document.createElement('button');button.type='button';button.className='route-guide-marker'+(mode==='guides'&&index===editingGuide?' selected':'');
    button.textContent=String(index+1);button.setAttribute('aria-label',String(index+1)+'-yo‘nalish nuqtasini tahrirlash');button.onclick=event=>{event.stopPropagation();if(Date.now()-lastDrag.current>300)editGuide(index);};
-   const marker=new ymaps.YMapMarker({coordinates:guide.point,draggable:true,onDragEnd:(point:Point)=>dragGuide(index,point),zIndex:mode==='guides'&&index===editingGuide?2250:1850},markerContent(button));instance.addChild(marker);entities.current.push(marker);
+   const marker=new ymaps.YMapMarker({coordinates:guide.point,draggable:true,onDragEnd:(point:Point)=>dragGuide(index,point),zIndex:mode==='guides'&&index===editingGuide?2250:1850},markerContent(button));instance.addChild(marker);entities.push(marker);
   });
- },[pointKey,active,editingGuide,mode,ready,preview,choices,routeAttempt]);
+  return()=>{if(map.current===instance)entities.forEach(entity=>instance.removeChild(entity));};
+ },[pointKey,active,editingGuide,mode,ready,preview,routeAttempt]);
  async function search(){
   searchRequest.current?.abort();
   const controller=new AbortController();searchRequest.current=controller;

@@ -5,9 +5,10 @@ const modules=process.env.LOCAL_NODE_MODULES||path.resolve('node_modules');
 const ts=require(path.join(modules,'typescript'));
 const savedEnv={...process.env},savedFetch=global.fetch;
 process.env.DATABASE_URL='test-only';process.env.APP_URL='https://example.test';
-const queries=[];
+const queries=[];let listingFailure;
 const sql=async(strings,...values)=>{
  const query=strings.join('?');queries.push(query);
+ if(listingFailure&&query.includes('INSERT INTO listings'))throw listingFailure;
  if(query.includes('FROM sessions'))return [{id:'00000000-0000-4000-8000-000000000002',name:'Test',role:'driver',phone_verified_at:'yes',onboarding_complete:true}];
  if(query.includes('RETURNING hits'))return [{hits:1}];
  if(query.includes('INSERT INTO listings'))return [{
@@ -36,7 +37,7 @@ async function request(action,method='POST',body=listingBody,authorization='Bear
  await handler({url:'/api?action='+action,method,headers:{origin:'https://example.test','content-type':'application/json',authorization},body},res);
  return {status:res.statusCode,body:result};
 }
-after(()=>{global.fetch=savedFetch;for(const key of ['DATABASE_URL','APP_URL']){if(savedEnv[key]===undefined)delete process.env[key];else process.env[key]=savedEnv[key]}});
+after(()=>{global.fetch=savedFetch;for(const key of ['DATABASE_URL','APP_URL','ROUTING_BASE_URL']){if(savedEnv[key]===undefined)delete process.env[key];else process.env[key]=savedEnv[key]}});
 
 test('listing creation stores the client road geometry without replacing it or calling a Router API',async()=>{
  let fetchCalls=0;global.fetch=async()=>{fetchCalls++;throw new Error('Router API must not be called')};queries.length=0;
@@ -46,11 +47,53 @@ test('listing creation stores the client road geometry without replacing it or c
  assert.equal(queries.some(query=>query.includes('INSERT INTO listings')),true);
 });
 test('missing geometry or a road that misses an intermediate stop cannot be published',async()=>{
- for(const body of [listingBody,{...listingBody,route_geometry:[points[0],points[2]]}]){
+ for(const body of [listingBody,{...listingBody,route_geometry:[points[0],[66,41],points[2]]}]){
   queries.length=0;
   const result=await request('listings','POST',body);assert.equal(result.status,400);
   assert.equal(queries.some(query=>query.includes('INSERT INTO listings')),false);
  }
+});
+
+test('OSRM receives ordered vias, caches geometry and returns a signed road',async()=>{
+ process.env.ROUTING_BASE_URL='https://routing.test/success';let calls=0;
+ global.fetch=async value=>{
+  calls++;const url=new URL(value);
+  assert.match(url.pathname,/65,40;66,40;67,40$/);
+  assert.equal(url.searchParams.get('alternatives'),'false');
+  assert.equal(url.searchParams.get('geometries'),'geojson');
+  return new Response(JSON.stringify({code:'Ok',routes:[{distance:175000,duration:10000,geometry:{coordinates:points}}]}));
+ };
+ const result=await request('routes','POST',{points});assert.equal(result.status,200);
+ assert.equal(result.body.routes.length,1);assert.ok(result.body.routes[0].route_token);
+ assert.deepEqual(result.body.routes[0].route,points);
+ await request('routes','POST',{points});assert.equal(calls,1);
+ const route=result.body.routes[0];
+ const saved=await request('listings','POST',{...listingBody,route_geometry:route.route,route_token:route.route_token,distance_km:1});
+ assert.equal(saved.status,201);assert.equal(saved.body.item.distance_km,175);
+});
+
+test('OSRM failures distinguish disconnected roads, off-road points and invalid provider geometry',async()=>{
+ for(const [code,status,messageCode] of [['NoRoute',200,'ROUTE_NOT_FOUND'],['NoSegment',400,'ROUTE_POINT_OFF_ROAD']]){
+  process.env.ROUTING_BASE_URL='https://routing.test/'+code;
+  global.fetch=async()=>new Response(JSON.stringify({code}),{status});
+  const result=await request('routes','POST',{points});
+  assert.equal(result.status,422);assert.equal(result.body.code,messageCode);
+ }
+ process.env.ROUTING_BASE_URL='https://routing.test/invalid-geometry';
+ global.fetch=async()=>new Response(JSON.stringify({code:'Ok',routes:[{distance:175000,geometry:{coordinates:[[60,40],[61,40]]}}]}));
+ const result=await request('routes','POST',{points});
+ assert.equal(result.status,502);assert.equal(result.body.code,'ROUTING_INVALID_GEOMETRY');
+});
+
+test('missing listing schema is logged with a stable migration error code',async()=>{
+ const savedError=console.error,logs=[];console.error=(...args)=>logs.push(args);
+ listingFailure=Object.assign(new Error('column "private_handling" of relation "listings" does not exist'),{code:'42703'});
+ try{
+  const result=await request('listings','POST',{...listingBody,route_geometry:points});
+  assert.equal(result.status,503);assert.equal(result.body.code,'DATABASE_SCHEMA_OUTDATED');
+  assert.equal(logs[0][1].code,'42703');assert.match(logs[0][1].message,/private_handling/);
+  assert.doesNotMatch(result.body.error,/private_handling/);
+ }finally{listingFailure=undefined;console.error=savedError;}
 });
 test('obsolete route-preview endpoint is unavailable and never calls an external provider',async()=>{
  let fetchCalls=0;global.fetch=async()=>{fetchCalls++;throw new Error('must not call')};

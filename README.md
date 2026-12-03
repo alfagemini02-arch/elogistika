@@ -4,7 +4,7 @@ Yuk egalari, haydovchilar va dispetcherlar uchun xarita asosidagi veb-ilova va T
 
 **Kompyuterga hech narsa o‘rnatishingiz shart emas.** Quyidagi barcha bosqichlarni brauzerda bajarasiz. Vercel kutubxonalarni o‘z serverida o‘rnatadi va loyihani yig‘adi.
 
-**Tekshiruv holati (2026-12-01):** 36 ta avtomatik test o‘tdi: Maps JS orqali yo‘l geometriyasini olish, koordinata tartibi, eski javobni rad etish, xatodan keyin qayta hisoblash, e’lon oqimi va serverda geometriyani saqlash. Mahalliy yordamchi TypeScript tekshiruvida xato yo‘q; Neon/Dexie tur deklaratsiyalari vaqtinchalik. To‘liq `npm run build`, jonli Yandex/Telegram va PostgreSQL/PostGIS sinovi bu muhitda bajarilmadi. `.github/workflows/verify.yml` CI tekshiruvlarini bajaradi.
+**Joriy tuzatishlar (2026-12-03):** e’lon marshruti OSRM orqali hisoblanadi; xaritada faqat bitta tanlangan ko‘k yo‘l chiziladi. Vercel production build yangi kodni chiqarishdan oldin shu ilova ishlatadigan Neon bazaga yetishmayotgan migratsiyalarni qo‘llaydi. OSRM, eski chiziqni olib tashlash va e’lon oqimi uchun CI testlari yangilandi. Foydalanuvchi talabiga ko‘ra bu o‘zgarishlardan keyin kompyuterda paket o‘rnatish, test yoki build bajarilmadi; `.github/workflows/verify.yml` tekshiruvlarni GitHub’da bajaradi.
 
 ## 1. Papkada nima bor?
 
@@ -200,13 +200,13 @@ Telegram orqali birinchi marta ro‘yxatdan o‘tgan foydalanuvchi profilini yak
 ### Yandex xarita, marshrut va manzil
 
 1. Brauzer xaritasi uchun JavaScript API 3.0 kalitini `VITE_YANDEX_MAPS_API_KEY`ga kiriting. Kalitning HTTP Referer cheklovida production domenini belgilang.
-2. Avtomobil yo‘li `ymaps.route` (Maps JavaScript API 2.1) orqali, mavjud `VITE_YANDEX_MAPS_API_KEY` bilan hisoblanadi. Natija v3 xaritada ko‘k chiziq bilan chiziladi. Alohida HTTP Router API kaliti talab qilinmaydi.
+2. E’lonning avtomobil yo‘li serverdagi OSRM proksi orqali avtomatik hisoblanadi. Standart `ROUTING_BASE_URL=https://router.project-osrm.org`; alohida Router API kaliti kerak emas. Natija Yandex v3 xaritada bitta ko‘k chiziq bilan chiziladi. Variant tanlash tugmalari yo‘lni almashtiradi. Yandex JavaScript API mavjud eski e’lonlarning yordamchi marshrut hisobida ham ishlatiladi.
 3. Manzil qidiruvi uchun **HTTP Geocoder** kalitini serverdagi `YANDEX_GEOCODER_API_KEY`ga kiriting. Server kalitlariga brauzer uchun HTTP Referer cheklovini qo'ymang; provayderning server so'rovlariga mos cheklovlaridan foydalaning.
 4. O'zgaruvchilarni saqlab, Vercel'da qayta deploy qiling.
 
 E’lon shaklida avval bekat raqamini, so‘ng shaharni tanlang; xaritada aniq nuqtani belgilang yoki GPS tugmasidan foydalaning. Shahar tanlovi bekat koordinatasini ham yangilaydi. Darvoza va mo‘ljalni alohida yozish mumkin. 2–12 ta bekat tartib bilan saqlanadi. Bekat o‘chirilsa yoki tartibi o‘zgarsa, yuk partiyalarining ortish/tushirish bekatlarini tekshiring.
 
-Marshrut muharririda boshlanish, tugash, oraliq bekatlar va yo‘ldan o‘tish nuqtalari tanlanadi. **Yo‘lni o‘zgartirish** rejimidagi nuqtalar yuk bekati hisoblanmaydi. Maps JS avtomobil yo‘li geometriyasini qaytaradi; nuqta o‘zgarsa eski javob bekor hisoblanadi. Hisoblash muvaffaqiyatsiz bo‘lsa to‘g‘ri chiziq ko‘rsatilmaydi; qayta hisoblash mumkin. E’lon shu yo‘l geometriyasi bilan saqlanadi. Server koordinatalar, hajm, bekatlar tartibi va masofani tekshiradi. Bu yengil avtomobil marshruti; fura gabariti va boshqa yuk tashish cheklovlari avtomatik hisoblanmaydi. Geocoder ishlamasa shahar, xarita va GPS tanlovi qoladi.
+Marshrut muharririda boshlanish, tugash, oraliq bekatlar va yo‘ldan o‘tish nuqtalari tanlanadi. **Yo‘lni o‘zgartirish** rejimidagi 5 tagacha nuqta yuk bekati hisoblanmaydi; yo‘l shu nuqtalardan ketma-ket o‘tadi. Nuqta o‘zgarsa eski chiziq darhol olib tashlanadi va OSRM yangi yo‘lni hisoblaydi. Kechikib kelgan eski javob chizilmaydi. Hisoblash muvaffaqiyatsiz bo‘lsa eski yo‘l qaytarilmaydi yoki to‘g‘ri chiziq bilan almashtirilmaydi. `ROUTE_POINT_OFF_ROAD` — nuqta avtomobil yo‘lidan uzoqda; `ROUTE_NOT_FOUND` — provayder nuqtalarni bog‘laydigan yo‘l topmagan. `ROUTING_INVALID_GEOMETRY` — provayder geometriyasi tekshiruvdan o‘tmagan; Vercel Runtime Logs’da `OSRM geometry rejected` sababini ko‘ring. E’lon shu yo‘l geometriyasi va server tasdiqlagan masofa bilan saqlanadi. Bu yengil avtomobil marshruti; fura gabariti va boshqa yuk tashish cheklovlari avtomatik hisoblanmaydi. Geocoder ishlamasa shahar, xarita va GPS tanlovi qoladi.
 
 ### GPS kuzatuvi
 
@@ -339,15 +339,17 @@ Xato yuborishda token, parol va `DATABASE_URL`ni yashiring. Xato matni, qaysi tu
 
 ## 12. Keyingi yangilash
 
-GitHub’da kerakli faylni almashtirib commit qilsangiz, Vercel avtomatik yangi deploy boshlaydi. Faqat frontend o‘zgarsa Neon SQL’ni qayta bajarish shart emas. Baza strukturasi o‘zgarsa migratsiyani alohida bajaring. Environment Variables o‘zgarsa Redeploy qiling.
+GitHub’da kerakli faylni almashtirib commit qilsangiz, Vercel avtomatik yangi deploy boshlaydi. Production build bajarilmagan Neon migratsiyalarini avtomatik qo‘llaydi; qo‘llangan fayllar checksum orqali o‘tkazib yuboriladi. Mavjud migratsiyani tahrirlamang, keyingi raqam bilan yangi fayl qo‘shing. Environment Variables o‘zgarsa eng yangi commit uchun Redeploy qiling.
 
 `package-lock.json`ni kod bilan birga GitHub’ga yuboring. GitHub Actions va Vercel kutubxonalarni `npm ci` orqali shu ro‘yxat asosida oladi. `GITHUB_YUKLASH.cmd` GitHub’da bor, lokal nusxada yo‘q fayllarni saqlaydi.
 
 ### Production deploy tartibi
 
-1. GitHub Actions Secrets’da `NEON_MIGRATION_DATABASE_URL` sifatida kerakli Neon branch’ning migratsiya ulanishini bering. Avvaldan ishlatilgan `NEON_API_KEY` usuli ham ishlaydi. Vercel ilovasi uchun shu bazaga cheklangan vakolatli pooled ulanishni alohida sozlash mumkin.
-2. Production avtomatik deployini migratsiyadan keyinga o‘tkazish uchun GitHub Actions Secrets’ga `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`ni kiriting va Actions Variables’da `VERCEL_DEPLOY_AFTER_MIGRATION=true` yarating. Vercel Git integratsiyasida `main` uchun parallel avtomatik production deployni o‘chiring. Preview’ni Git orqali yaratish mumkin.
-3. **Verify application → Neon database → Vercel deploy** natijalarini tekshiring. `/api?action=health` asosiy sxemani tekshiradi. Vercel logida sekin yoki 5xx javoblar uchun so‘rov vaqti va javob hajmi yoziladi.
+1. Vercel **Production** muhitida mavjud `DATABASE_URL` ishlatiladi. Undagi foydalanuvchi jadval/funksiya yaratish va o‘zgartirish vakolatiga ega bo‘lsa, qo‘shimcha kalit shart emas. Cheklangan runtime roli ishlatilsa, Vercel Production’da `NEON_MIGRATION_DATABASE_URL`ga **aynan shu Neon branch va database** uchun owner ulanishini kiriting. Pooled va oddiy host bir bazaga tegishli bo‘lishi mumkin. Bu secretlarga `VITE_` qo‘shmang.
+2. `vercel.json`dagi Build Command: `npm run build && node scripts/neon-deploy.mjs --vercel-build`. Vercel Settings’da eski Build Command override yoqilgan bo‘lsa o‘chiring yoki shu qiymatni kiriting. Production build avval TypeScript va frontendni yig‘adi, keyin tranzaksiyalarda migratsiya va sxema tekshiruvini bajaradi. Xato bo‘lsa yangi deploy Ready bo‘lmaydi. Preview/local build production migratsiyasini bajarmaydi; Preview uchun alohida Neon bazani tayyorlang.
+3. `GITHUB_YUKLASH.cmd`ni bosing. **Yangi commit** deployining Build Logs’ida `Neon database sxemasi yangilandi va tekshirildi.` yozuvini, so‘ng **Ready** holatini kuting. `/api?action=health` javobi `{"ok":true}` bo‘lsin. `DATABASE_SCHEMA_OUTDATED` qaytsa Runtime Logs’dagi `Database schema mismatch` yozuvi qaysi jadval/ustun/funksiya yetishmayotganini ko‘rsatadi. Xabarni credentialsiz yuborish mumkin.
+4. GitHub **Neon database** workflow’i ham qoladi. Actions’dagi `NEON_MIGRATION_DATABASE_URL`ni shu bazaga sozlang. U avtomatik Verify’dan so‘ng yoki **Run workflow** orqali ishlaydi. `NEON_API_KEY` orqali loyiha tanlash ham qo‘llanadi, lekin project nomi bir xil bo‘lishi ilova aynan shu branchga ulanganini kafolatlamaydi. Vercel build doim runtime URL bilan targetni solishtiradi. Parallel migratsiyalar advisory lock bilan ketma-ket bajariladi.
+5. Alohida CI deployment oqimi kerak bo‘lsa, avvalgi `VERCEL_DEPLOY_AFTER_MIGRATION=true`, `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID` sozlamalari ishlaydi. Bunda Vercel Git avtomatik production deployini o‘chirib, bitta deploy oqimini qoldiring.
 
 ### E’lon yaratish
 
@@ -389,8 +391,8 @@ Texnik arxitektura va chegaralar: **ARXITEKTURA.md**.
 
 1. Kodlarni `GITHUB_YUKLASH.cmd` orqali repositoryga yuboring. Yangi `server`, `tests` papkalari va `.github/workflows/verify.yml` ham yuborilsin.
 2. GitHub Actions'da **Verify application** tugashini kuting. U TypeScript/build, avtomatik testlar va alohida PostGIS bazasidagi SQL sinovini bajaradi.
-3. Tekshiruv muvaffaqiyatli tugagach **Neon database** bajarilmagan 005-009 migratsiyalarni qo'llaydi. Mavjud migratsiyalarni tahrirlamang.
-4. Vercel'da xarita kalitini, manzil qidiruvi kerak bo'lsa Geocoder kalitini sozlang va migratsiyadan keyin qayta deploy qiling. Shu push uchun Vercel avtomatik deployi bazadan oldin tugashi mumkin; yangi ustunlar yetishmaganda API migratsiya zarurligini bildiradi.
+3. Tekshiruv muvaffaqiyatli tugagach **Neon database** bajarilmagan migratsiyalarni, jumladan `011_trip_workflow.sql`ni qo‘llaydi. Mavjud migratsiyalarni tahrirlamang.
+4. Vercel’da xarita kalitini, manzil qidiruvi kerak bo‘lsa Geocoder kalitini sozlang. Production build endi yangi kodni chiqarishdan oldin o‘z bazasining migratsiyalari bajarilganini tekshiradi. To‘liq tartib yuqoridagi **Production deploy tartibi** bo‘limida.
 5. Haqiqiy hisobda kirish, uch bekatli e’lon, qarshi tomon tasdig‘i, yetkazish va admin yopish amallarini sinang.
 
 Bu sessiyada GitHub’ga yuborish, production migratsiya yoki Vercel deploy bajarilmagan. Joriy ish holati: `AUDIT_HOLATI.md`.

@@ -26,6 +26,14 @@ test('road validation preserves bends, recomputes length, rejects wrong coordina
  assert.deepEqual(roadRoute([[60,40],[62,40]],[[60,40],[61,40],[62,40]]).route,[[60,40],[62,40]]);
 });
 
+test('a via can snap to the starting junction or match the first visit on a looping road',()=>{
+ const straight=[[60,40],[62,40]];
+ assert.deepEqual(roadRoute(straight,[[60,40],[60,40.005],[62,40]]).route,straight);
+ const loop=[[60,40],[61,40.005],[62,40],[61,40],[60,41],[60,42]];
+ assert.deepEqual(roadRoute(loop,[[60,40],[61,40],[62,40],[60,42]]).route,loop);
+ assert.throws(()=>roadRoute(straight,[[60,40],[61,41],[62,40]]));
+});
+
 test('built-in Maps routing uses the JS key, longitude-first coordinates, joins all paths and deduplicates concurrent requests',async()=>{
  let calls=0;const scripts=[];
  global.window={};global.document={createElement:()=>({remove(){this.removed=true}}),head:{appendChild(script){scripts.push(script)}}};

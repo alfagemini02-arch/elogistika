@@ -1,6 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "framework": "vite", "installCommand": "npm ci", "buildCommand": "npm run build", "outputDirectory": "dist",
+  "framework": "vite", "installCommand": "npm ci", "buildCommand": "npm run build && node scripts/neon-deploy.mjs --vercel-build", "outputDirectory": "dist",
   "functions": { "api/handler.ts": { "maxDuration": 30 } },
   "crons": [{ "path": "/api/dispatch-clock", "schedule": "20 3 * * *" }],
   "rewrites": [

@@ -18,15 +18,25 @@ const React=require(path.join(modules,'react'));
 const {createRoot}=require(path.join(modules,'react-dom/client'));
 const {act}=React;
 let requestCalls=[],requestImpl,listener;
-const renderedEntities=[];
-const defaultRoad=async(_key,points)=>({route:[points[0],[points[0][0]+.01,points[0][1]-.01],...points.slice(1)],route_kind:'road',distance_km:300});
+const renderedEntities=[],maps=[];
+const defaultRoad=async(_key,points)=>({route:[points[0],[points[0][0]+.01,points[0][1]-.01],...points.slice(1)],route_kind:'road',distance_km:300,route_id:'road-1',route_token:'signed-road'});
 let roadImpl=defaultRoad;
 class ApiError extends Error{constructor(status,message,code,reason){super(message);Object.assign(this,{status,code,reason})}}
 const client={ApiError,telegram:()=>undefined,saveAuth:()=>{},api:async(action,method,body,params,signal)=>{
- requestCalls.push({action,body,signal});return requestImpl(action,body,signal);
+ requestCalls.push({action,body,signal});
+ if(action==='routes'){const result=await roadImpl('',body.points);return {routes:Array.isArray(result)?result:[result]};}
+ return requestImpl(action,body,signal);
 }};
-class Entity{constructor(options,element){this.options=options;this.element=element;renderedEntities.push(this);if(options?.onClick)listener=options.onClick}}
-class MapInstance{zoom=9;addChild(){return this}removeChild(){return this}update(){}destroy(){}}
+class Entity{constructor(options,element){this.options=options;this.element=element;renderedEntities.push(this);if(options?.layer==='any'&&options.onClick)listener=options.onClick}}
+class MapInstance{
+ zoom=9;
+ constructor(_root,_options,children=[]){this.children=new Set(children);maps.push(this)}
+ addChild(entity){this.children.add(entity);return this}
+ removeChild(entity){assert.equal(this.children.delete(entity),true,'remove only an attached map entity');return this}
+ update(){}
+ destroy(){this.children.clear()}
+}
+const activeRoads=()=>maps.flatMap(map=>[...map.children]).filter(entity=>entity.options?.id==='route-editor-road');
 const sdk={YMap:MapInstance,YMapDefaultSchemeLayer:Entity,YMapDefaultFeaturesLayer:Entity,YMapListener:Entity,YMapMarker:Entity,YMapFeature:Entity};
 const originalResolve=Module._resolveFilename,originalLoad=Module._load;
 Module._resolveFilename=function(name,parent,...rest){
@@ -64,14 +74,14 @@ async function input(element,value){assert.ok(element);await act(async()=>{
  element.dispatchEvent(new window.Event(element.tagName==='SELECT'?'change':'input',{bubbles:true}));
 });}
 async function submit(){await act(async()=>{document.querySelector('form').dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}))});}
-afterEach(async()=>{if(root){await act(async()=>root.unmount());root=null}localStorage.clear();requestCalls=[];roadImpl=defaultRoad;renderedEntities.length=0;});
+afterEach(async()=>{if(root){await act(async()=>root.unmount());root=null}localStorage.clear();requestCalls=[];roadImpl=defaultRoad;renderedEntities.length=0;maps.length=0;listener=undefined;});
 
 test('all listing steps work, later payment fields do not block details, and double submit sends once',async()=>{
  let finish,created=0;
  requestImpl=async()=>new Promise(resolve=>{finish=resolve});
  localStorage.setItem('elogistika-draft-'+user.id,JSON.stringify({draft:{title:'MAN sinov',payment_term:'',price:'12345'}}));
  await render(React.createElement(ListingForm,{user,demo:false,onCreated:()=>created++}));await settle();
- assert.equal(requestCalls.length,0,'route drawing must not call a Router API');
+ assert.equal(requestCalls.filter(call=>call.action==='routes').length,1,'road is requested through the authenticated OSRM proxy');
  await submit();assert.ok(document.querySelector('.form-grid.three'));
  assert.equal(document.querySelector('input[type=number]').value,'20','driver starts with truck capacity');
  await submit();assert.ok(document.querySelector('.route-summary'),'step 3 reached despite empty payment term');
@@ -80,29 +90,32 @@ test('all listing steps work, later payment fields do not block details, and dou
  await submit();assert.equal(document.querySelector('fieldset').disabled,true);
  await submit();assert.equal(requestCalls.filter(c=>c.action==='listings').length,1);
  assert.equal(requestCalls.find(c=>c.action==='listings').body.price,12345);
- assert.equal(requestCalls.find(c=>c.action==='listings').body.route_geometry.length,3,'preserve the SDK road shape through every form step');
+ assert.equal(requestCalls.find(c=>c.action==='listings').body.route_geometry.length,3,'preserve the OSRM road shape through every form step');
+ assert.equal(requestCalls.find(c=>c.action==='listings').body.route_token,'signed-road');
  await act(async()=>finish({item:{}}));assert.equal(created,1);assert.equal(localStorage.getItem('elogistika-draft-'+user.id),null);
 });
 
 test('changing a stop builds a road, preserves its bends and anchors markers',async()=>{
- requestImpl=async()=>{throw new Error('route drawing must stay local')};
+ requestImpl=async()=>{throw new Error('unexpected non-routing request')};
  const ready=[];
  function Editor(){const [stops,setStops]=React.useState([{label:'Toshkent',point:cities.Toshkent,note:''},{label:'Samarqand',point:cities.Samarqand,note:''}]);return React.createElement(RouteEditor,{stops,onChange:setStops,guides:[],onGuidesChange:()=>{},onReadyChange:value=>ready.push(value)})}
  await render(React.createElement(Editor));await settle();
- assert.ok(document.body.textContent.includes('avtomobil yo‘li'));assert.equal(requestCalls.length,0);
- await input(document.querySelector('select'),'Buxoro');await settle();
- assert.equal(requestCalls.length,0);assert.equal(ready.at(-1),routeKey([cities.Buxoro,cities.Samarqand]));
- const line=renderedEntities.filter(e=>e.options?.id==='route-editor-road').at(-1);
- assert.equal(line.options.geometry.coordinates.length,3);assert.deepEqual(line.options.style.stroke,[{color:'#0967d8',width:6}]);
+ assert.ok(document.body.textContent.includes('avtomobil yo‘li'));assert.equal(requestCalls.length,1);assert.equal(activeRoads().length,1);
+ await input(document.querySelector('select'),'Buxoro');assert.equal(activeRoads().length,0,'old road is removed before the next response');await settle();
+ assert.equal(requestCalls.length,2);assert.equal(ready.at(-1),routeKey([cities.Buxoro,cities.Samarqand]));
+ assert.equal(activeRoads().length,1);const [line]=activeRoads();
+ assert.equal(line.options.geometry.coordinates.length,3);assert.deepEqual(line.options.style.stroke,[{color:'#0967d8',width:7,opacity:1}]);
  const marker=renderedEntities.find(e=>e.options?.coordinates&&e.element);
  assert.equal(marker.element.className,'map-marker-anchor');assert.equal(marker.element.firstChild.style.transform,'translate(-50%, -50%)');
 });
 test('a pending route allows form progress while the final publish still requires geometry',async()=>{
- requestImpl=async()=>{throw new Error('route drawing must stay local')};
+ requestImpl=async()=>{throw new Error('must not publish before geometry is ready')};
+ roadImpl=async()=>new Promise(()=>{});
  localStorage.setItem('elogistika-draft-'+user.id,JSON.stringify({draft:{title:'API siz yo‘nalish'}}));
  await render(React.createElement(ListingForm,{user,demo:false,onCreated:()=>{}}));
  await submit();assert.ok(document.querySelector('.form-grid.three'));
- assert.equal(requestCalls.length,0);
+ await submit();await settle();assert.ok(document.querySelector('.route-summary'));
+ await submit();assert.equal(requestCalls.filter(call=>call.action==='listings').length,0);
 });
 test('changing the modal close callback does not close and reopen its map container',async()=>{
  const before=modalOpens;
@@ -131,4 +144,32 @@ test('route errors remain visible and retry recovers without a fake line',async(
  assert.equal(renderedEntities.some(e=>e.options?.id==='route-editor-road'),false);
  roadImpl=defaultRoad;await click(button('Qayta hisoblash'));await settle();
  assert.ok(ready.at(-1));assert.equal(document.querySelector('.form-error'),null);
+});
+
+test('alternatives, guide clicks and dragging always leave a single current road',async()=>{
+ roadImpl=async(key,points)=>{
+  const first=await defaultRoad(key,points);
+  return [first,{...first,route_id:'road-2',route:[points[0],[points[0][0]+.02,points[0][1]-.02],...points.slice(1)]}];
+ function Editor(){
+  const [stops,setStops]=React.useState([{label:'Toshkent',point:cities.Toshkent,note:''},{label:'Samarqand',point:cities.Samarqand,note:''}]);
+  const [guides,setGuides]=React.useState([]);
+  return React.createElement(RouteEditor,{stops,onChange:setStops,guides,onGuidesChange:setGuides});
+ }
+ await render(React.createElement(Editor));await settle();assert.equal(activeRoads().length,1);
+ const first=activeRoads()[0];await click(button('2-yo‘l'));
+ assert.equal(activeRoads().length,1);assert.notEqual(activeRoads()[0],first);
+ await click(button('Yo‘lni o‘zgartirish'));
+ const via=[68.5,40.5];
+ await act(async()=>listener({type:'feature'},{coordinates:via}));
+ assert.equal(activeRoads().length,0);await settle();
+ assert.deepEqual(requestCalls.at(-1).body.points,[cities.Toshkent,via,cities.Samarqand]);
+ assert.equal(activeRoads().length,1);
+ assert.deepEqual(activeRoads()[0].options.geometry.coordinates.at(-2),via);
+ const marker=[...maps.at(-1).children].find(entity=>entity.element?.firstChild?.textContent==='A');
+ const moved=[69.2,41.2];
+ await act(async()=>marker.options.onDragEnd(moved));assert.equal(activeRoads().length,0);await settle();
+ assert.deepEqual(requestCalls.at(-1).body.points,[moved,via,cities.Samarqand]);assert.equal(activeRoads().length,1);
+ roadImpl=async()=>{throw new Error('Yo‘l topilmadi')};
+ await click(button('Qayta hisoblash'));assert.equal(activeRoads().length,0);await settle();
+ assert.equal(activeRoads().length,0,'failure never restores an obsolete road');
 });

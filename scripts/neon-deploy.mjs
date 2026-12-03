@@ -7,11 +7,33 @@ const apiKey = process.env.NEON_API_KEY;
 const projectName = process.env.NEON_PROJECT_NAME || 'elogistika';
 const apiRoot = 'https://console.neon.tech/api/v2';
 
+const vercelBuild = process.argv.includes('--vercel-build');
+if (vercelBuild && process.env.VERCEL_ENV !== 'production') {
+  console.log('Preview/local build: production database migratsiyasi bajarilmaydi.');
+  process.exit(0);
+}
 let connectionString = process.env.NEON_MIGRATION_DATABASE_URL;
-const cleanupOnly = process.env.NEON_CLEANUP_ONLY === 'true';
+const cleanupOnly = !vercelBuild && process.env.NEON_CLEANUP_ONLY === 'true';
+if (vercelBuild) {
+  const runtimeUrl = process.env.DATABASE_URL;
+  if (!runtimeUrl) throw new Error('Production DATABASE_URL sozlanmagan. Vercel Environment Variables ichida Neon ulanishini kiriting.');
+  connectionString ||= runtimeUrl;
+  // Never migrate a different Neon branch/database from the one this deploy uses.
+  const databaseTarget = (value) => {
+    let url;
+    try { url = new URL(value); }
+    catch { throw new Error('Neon ulanish URL formati noto‘g‘ri. Environment Variables qiymatini tekshiring.'); }
+    if (!['postgres:', 'postgresql:'].includes(url.protocol)) throw new Error('Neon ulanishi PostgreSQL URL bo‘lishi kerak.');
+    return url.hostname.replace(/-pooler(?=\.)/, '') + ':' + (url.port || '5432') + url.pathname;
+  };
+  if (databaseTarget(connectionString) !== databaseTarget(runtimeUrl)) {
+    throw new Error('NEON_MIGRATION_DATABASE_URL va DATABASE_URL bir xil Neon branch va databasega tegishli bo‘lishi kerak.');
+  }
+  console.log('Production bazasi yangi kod ishga tushishidan oldin yangilanmoqda.');
+}
 if (!apiKey && !connectionString) {
   throw new Error(
-    'NEON_API_KEY topilmadi. GitHub repository Settings > Secrets and variables > Actions ichida NEON_API_KEY secret yarating.',
+    'GitHub Actions Secrets ichida NEON_MIGRATION_DATABASE_URL yoki NEON_API_KEY kiriting. Migratsiya ilova ishlatayotgan bazaga tegishli bo‘lsin.',
   );
 }
 
@@ -74,12 +96,16 @@ if (!connectionString) {
 }
 
 // Connection string keyingi xato loglarida tasodifan ko'rinsa ham GitHub uni yashiradi.
-console.log(`::add-mask::${connectionString}`);
+if (process.env.GITHUB_ACTIONS === 'true') console.log(`::add-mask::${connectionString}`);
 
 const pool = new Pool({ connectionString, max: 1, connectionTimeoutMillis: 15000 });
 const client = await pool.connect();
 try {
 if (!cleanupOnly) {
+await client.query('BEGIN');
+try {
+await client.query("SET LOCAL lock_timeout = '15s'");
+await client.query("SELECT pg_advisory_xact_lock(hashtext('elogistika-schema-migrations'))");
 await client.query(
   `CREATE TABLE IF NOT EXISTS app_schema_migrations (
      name text PRIMARY KEY,
@@ -88,6 +114,11 @@ await client.query(
    )`,
   [],
 );
+await client.query('COMMIT');
+} catch (error) {
+  await client.query('ROLLBACK');
+  throw error;
+}
 
 const migrationFiles = [{ name: '001_schema.sql', path: 'schema.sql' }];
 if (existsSync('migrations')) {
@@ -138,7 +169,14 @@ for (const migration of migrationFiles) {
   }
 }
 
+// Readiness is checked against the actual database, not only the migration ledger.
+await client.query('SELECT stops,route_guides,cargo_lots,handling,private_handling FROM listings LIMIT 0');
+await client.query('SELECT quote,amendment,terms_revision,cancellation_reason FROM bookings LIMIT 0');
+await client.query('SELECT user_id,vehicle,route_alert,notify_trips FROM logistics_preferences LIMIT 0');
+await client.query('SELECT id FROM trip_notifications LIMIT 0');
+console.log('Neon database sxemasi yangilandi va tekshirildi.');
 }
+if (!vercelBuild) {
 for (const [table, primaryKey, condition] of [
   ['sessions', 'token_hash', 'expires_at < now()'],
   ['admin_sessions', 'token_hash', 'expires_at < now()'],
@@ -151,7 +189,7 @@ for (const [table, primaryKey, condition] of [
     SELECT ${primaryKey} FROM ${table} WHERE ${condition} LIMIT 1000 FOR UPDATE SKIP LOCKED
   )`);
 }
-console.log('Neon database sxemasi yangilandi.');
+console.log('Muddati tugagan yordamchi yozuvlar tozalandi.');
 const { rows: dispatchReady } = await client.query("SELECT to_regclass('trip_notifications') IS NOT NULL AS ready");
 if (dispatchReady[0]?.ready) {
   await client.query(`DELETE FROM trip_notifications WHERE id IN (
@@ -160,6 +198,7 @@ if (dispatchReady[0]?.ready) {
   await client.query(`DELETE FROM trip_handover_codes WHERE booking_id IN (
     SELECT booking_id FROM trip_handover_codes WHERE expires_at < now() - interval '7 days' LIMIT 1000 FOR UPDATE SKIP LOCKED
   )`);
+}
 }
 } finally {
   client.release();

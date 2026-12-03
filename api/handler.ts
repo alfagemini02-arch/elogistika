@@ -28,8 +28,8 @@ async function verifyPassword(password:string,stored:string){const [salt,hash]=s
 function newSession(){const token=randomBytes(32).toString('base64url');return {token,hash:digest(token)};}
 function validateTelegram(raw:string,token:string,now=Date.now()){const params=new URLSearchParams(raw),hash=params.get('hash');if(!hash||!/^\w{64}$/.test(hash))throw new Error('Telegram imzosi noto‘g‘ri.');if(new Set(params.keys()).size!==[...params.keys()].length)throw new Error('Telegram maydonlari takrorlangan.');params.delete('hash');const auth=Number(params.get('auth_date'));if(!Number.isFinite(auth)||now/1000-auth>3600||auth>now/1000+30)throw new Error('Telegram sessiyasi eskirgan. Ilovani qayta oching.');const check=[...params].sort(([a],[b])=>a<b?-1:a>b?1:0).map(([key,value])=>`${key}=${value}`).join('\n'),secret=createHmac('sha256','WebAppData').update(token).digest(),actual=createHmac('sha256',secret).update(check).digest(),expected=Buffer.from(hash,'hex');if(expected.length!==actual.length||!timingSafeEqual(expected,actual))throw new Error('Telegram imzosi noto‘g‘ri.');const user=JSON.parse(params.get('user')||'{}');if(!Number.isSafeInteger(user.id)||user.id<=0||typeof user.first_name!=='string')throw new Error('Telegram profili noto‘g‘ri.');return user as {id:number;first_name:string;last_name?:string;username?:string};}
 
-class HttpError extends Error { constructor(public status:number,message:string){super(message);} }
-const fail=(status:number,message:string):never=>{throw new HttpError(status,message);};
+class HttpError extends Error { constructor(public status:number,message:string,public code?:string){super(message);} }
+const fail=(status:number,message:string,code?:string):never=>{throw new HttpError(status,message,code);};
 const database=()=>process.env.DATABASE_URL?neon(process.env.DATABASE_URL):fail(503,'Neon bazasi hali ulanmagan. README bo‘yicha DATABASE_URL ni sozlang.');
 type DB=ReturnType<typeof database>;
 const uid=(v:unknown)=>z.uuid().parse(v);
@@ -158,7 +158,7 @@ async function osrmRoutes(points:Point[]):Promise<RoadRoute[]>{
  let response:Response;
  try{response=await fetch(url,{signal:AbortSignal.timeout(18000),redirect:'error'});}
  catch{ return fail(502,'Marshrut xizmati javob bermadi. Birozdan so‘ng qayta hisoblang.'); }
- if(!response.ok)fail(502,'Marshrut xizmati vaqtincha ishlamayapti. Qayta urinib ko‘ring.');
+ if(response.status===429||response.status>=500)fail(502,'Marshrut xizmati vaqtincha band. Birozdan so‘ng qayta urinib ko‘ring.','ROUTING_UNAVAILABLE');
  if(!response.body)fail(502,'Marshrut xizmati bo‘sh javob qaytardi.');
  const reader=response.body!.getReader(),chunks:Uint8Array[]=[];let total=0;
  try{
@@ -172,7 +172,12 @@ async function osrmRoutes(points:Point[]):Promise<RoadRoute[]>{
  let data:any;
  try{data=JSON.parse(Buffer.concat(chunks).toString());}
  catch{return fail(502,'Marshrut xizmati javobi o‘qilmadi.');}
- if(!data||data.code!=='Ok'||!Array.isArray(data.routes))fail(422,'Bu nuqtalar orasida avtomobil yo‘li topilmadi.');
+ if(!response.ok||!data||data.code!=='Ok'||!Array.isArray(data.routes)){
+  console.warn('OSRM route rejected',{status:response.status,providerCode:String(data?.code||'INVALID_RESPONSE').slice(0,60),pointCount:points.length});
+  if(data?.code==='NoSegment')fail(422,'Nuqtalardan biri avtomobil yo‘lidan uzoqda. Uni yo‘l ustiga ko‘chiring.','ROUTE_POINT_OFF_ROAD');
+  if(data?.code==='NoRoute')fail(422,'Tanlangan nuqtalarni bog‘laydigan avtomobil yo‘li topilmadi. Oxirgi qo‘shilgan nuqtani ko‘chiring yoki olib tashlang.','ROUTE_NOT_FOUND');
+  fail(502,'Marshrut xizmati noto‘g‘ri javob qaytardi. Qayta urinib ko‘ring.','ROUTING_INVALID_RESPONSE');
+ }
  const routes:RoadRoute[]=[],seen=new Set<string>();
  for(const item of data.routes.slice(0,3)){
   if(!Number.isFinite(item.distance)||item.distance<100||item.distance>10000000)continue;
@@ -183,9 +188,12 @@ async function osrmRoutes(points:Point[]):Promise<RoadRoute[]>{
    if(seen.has(String(km)))continue;
    seen.add(String(km));
    routes.push({...road,route_id:id,distance_km:km,duration_seconds:Number.isFinite(item.duration)?item.duration:undefined});
-  }catch{ /* Ignore provider geometry that does not cover the requested stops. */ }
+  }catch(error){
+   console.warn('OSRM geometry rejected',{pointCount:points.length,geometryPoints:item.geometry?.coordinates?.length,
+    reason:error instanceof z.ZodError?'Geometry outside supported bounds or size':error instanceof Error?error.message.slice(0,250):'Invalid geometry'});
+  }
  }
- if(!routes.length)fail(422,'Nuqtalarni yo‘lga yaqinroq qo‘ying va qayta hisoblang.');
+ if(!routes.length)fail(502,'Marshrut xizmati yo‘l chizig‘ini to‘liq qaytarmadi. Qayta hisoblang; takrorlansa oxirgi yo‘nalish nuqtasini ko‘chiring.','ROUTING_INVALID_GEOMETRY');
  const bytes=Buffer.byteLength(JSON.stringify(routes));
  const replaced=routeCache.get(key);
  if(replaced){routeCacheBytes-=replaced.bytes;routeCache.delete(key);}
@@ -222,9 +230,11 @@ export async function handler(req:IncomingMessage & {body?:unknown},res:ServerRe
     return reply({processed:await flushDispatch(sql,telegramSend,{},20)});
    }
   if(action==='health'&&method==='GET'){
-    await sql`SELECT route_guides,cargo_lots,handling FROM listings LIMIT 0`;
+    await sql`SELECT stops,route_guides,cargo_lots,handling,private_handling FROM listings LIMIT 0`;
    await sql`SELECT user_id FROM password_resets LIMIT 0`;
-    await sql`SELECT quote FROM bookings LIMIT 0`;
+    await sql`SELECT quote,amendment,terms_revision,cancellation_reason FROM bookings LIMIT 0`;
+    await sql`SELECT user_id,vehicle,route_alert,notify_trips FROM logistics_preferences LIMIT 0`;
+    await sql`SELECT id FROM trip_notifications LIMIT 0`;
    return reply({ok:true});
   }
   if(action==='telegram-webhook'&&method==='POST')return reply(await webhook(req,sql,await readBody(req)));
@@ -617,7 +627,7 @@ export async function handler(req:IncomingMessage & {body?:unknown},res:ServerRe
   }
   fail(404,'API amali topilmadi.');
  }catch(e){
-  if(e instanceof HttpError)return reply({error:e.message},e.status);
+  if(e instanceof HttpError)return reply({error:e.message,...(e.code?{code:e.code}:{})},e.status);
   if(e instanceof z.ZodError)return reply({error:e.issues.map(i=>`${i.path.join('.')}: ${i.message}`).join('; ')},400);
   if(e instanceof SyntaxError)return reply({error:'JSON formati noto‘g‘ri.'},400);
   const msg=e instanceof Error?e.message:'';const known:Record<string,string>={QUOTE_EXPIRED:'Taklif muddati tugagan. Yangi narx va vaqt yuboring.',PHOTO_LIMIT:'Bu reys uchun rasm limiti to‘ldi.',CAPACITY:'Tanlangan yo‘l segmentida mashina sig‘imi yetarli emas.',ROUTE:'Bekatlar mashina yo‘nalishiga yoki ularning ketma-ketligiga mos emas.',DEPARTURE:'Yuk va mashina jo‘nash vaqtlari 24 soatdan ko‘p farq qiladi.',FORBIDDEN:'Bu amal uchun ruxsat yo‘q.',CONFLICT:'Holat o‘zgargan. Ma’lumotlarni yangilang.',UNAVAILABLE:'E’lon band, yopilgan yoki muddati tugagan.',NOT_FOUND:'Ma’lumot topilmadi.',INCOMPATIBLE:'Kuzov, yuklash usuli, harorat yoki to‘lov shakli mos emas.',ACTIVE_BOOKING:'Avval faol buyurtmalarni yakunlang yoki bekor qiling.'};
@@ -628,9 +638,11 @@ export async function handler(req:IncomingMessage & {body?:unknown},res:ServerRe
    console.error('Database index mismatch',{action,code:dbCode,message:msg.slice(0,400)});
    return reply({error:'Bazada kerakli noyob indeks mavjud emas. Neon migratsiyalarini qo‘llang.',code:'DATABASE_INDEX_MISSING'},503);
   }
-   if (['42P01', '42703'].includes(String((e as {code?: string}).code || ''))) {
+   if (['42P01', '42703', '42883'].includes(dbCode)) {
+    console.error('Database schema mismatch',{action,code:dbCode,message:msg.slice(0,400)});
     return reply({
-     error: "Neon baza sxemasi eski. GitHub Actions'dagi Neon database migratsiyasini ishga tushiring."
+     error: 'Baza yangilanishi yakunlanmagan. Administrator production deploy logidagi migratsiya natijasini tekshirsin.',
+     code:'DATABASE_SCHEMA_OUTDATED'
     }, 503);
    }
   if((e as {code?:string}).code==='23514'&&msg.includes('telegram_states'))return reply({error:'Telegram bot holati uchun 003 migratsiya bajarilmagan.'},503);
