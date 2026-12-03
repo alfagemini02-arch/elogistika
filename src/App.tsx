@@ -23,8 +23,8 @@ function PublicApp(){
    return entry&&Date.now()-entry.at<24*3600000?entry.user:null;
   }catch{return null;}
  });
- const [focusBooking]=useState(()=>new URLSearchParams(location.search).get('booking')||'');
- const [focusListing]=useState(()=>new URLSearchParams(location.search).get('listing')||'');
+ const [focusBooking]=useState(()=>new URLSearchParams(window.location.search).get('booking')||'');
+ const [focusListing]=useState(()=>new URLSearchParams(window.location.search).get('listing')||'');
  const tripOpened=useRef(false),[listingSeed,setListingSeed]=useState<{item:Listing;reverse:boolean}>();
  const [demo,setDemo]=useState(false),[testLoginEnabled,setTestLoginEnabled]=useState(false),[loading,setLoading]=useState(true),[authChecking,setAuthChecking]=useState(true),[error,setError]=useState(''),[toast,setToast]=useState(''),[offline,setOffline]=useState(!navigator.onLine),[stale,setStale]=useState(false);
  const [view,setView]=useState(user&&!navigator.onLine?'trips':'map'),[modal,setModal]=useState<ModalName>(null),[kind,setKind]=useState<'cargo'|'truck'>('cargo'),[from,setFrom]=useState(''),[to,setTo]=useState(''),[query,setQuery]=useState('');
@@ -196,8 +196,8 @@ function PublicApp(){
  const startSheetDrag=(e:ReactPointerEvent<HTMLButtonElement>)=>{drag.current=e.clientY;didDrag.current=false;e.currentTarget.setPointerCapture(e.pointerId);};
  const finishSheetDrag=(e:ReactPointerEvent<HTMLButtonElement>)=>{const delta=e.clientY-drag.current;if(Math.abs(delta)<=35)return;didDrag.current=true;setSnap(s=>Math.max(0,Math.min(2,s+(delta<0?1:-1))));};
  const onCreateAuth=(u:User)=>{setUser(u);closeModal();if(!u.onboarding_complete){setView('profile');notify('Avval telefon va rolingizni tasdiqlang.');}else setModal('create');};
- const location=selected&&user&&locationState?.id===selected.id?locationState:null;
- const selectedItem=selected&&location?{...selected,position:location.position,gps_at:location.gps_at}:selected;
+ const selectedTripLocation=selected&&user&&locationState?.id===selected.id?locationState:null;
+ const selectedItem=selected&&selectedTripLocation?{...selected,position:selectedTripLocation.position,gps_at:selectedTripLocation.gps_at}:selected;
  const mapItems=selectedItem
   ?visible.some(i=>i.id===selectedItem.id)?visible.map(i=>i.id===selectedItem.id?selectedItem:i):[...visible,selectedItem]
   :visible;
