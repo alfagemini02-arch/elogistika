@@ -213,9 +213,10 @@ test('map markers display safe price labels, update data and open a usable selec
  const item=mapListing({title:'<img src=x onerror=alert(1)>'});
  const props={items:[item],selected:null,onSelect:value=>{picked=value},dark:false,onSave:()=>saved++,onOpenDetails:()=>opened++,onDismiss:()=>{}};
  await render(React.createElement(LogisticsMap,props));
- const marker=()=>[...maps.at(-1).children].find(entity=>entity.element?.firstChild?.classList.contains('map-listing-pin'));
+ const marker=()=>[...maps.at(-1).children].find(entity=>entity.element?.classList.contains('map-listing-pin'));
  assert.ok(marker());assert.match(marker().element.textContent,/so‘m/);assert.equal(marker().element.querySelector('img'),null);
- await click(marker().element.firstChild);assert.equal(picked.id,item.id);
+ assert.equal(marker().element.tagName,'BUTTON');assert.equal(marker().options.hideOutsideViewport,false);
+ await click(marker().element);assert.equal(picked.id,item.id);
  const updated={...item,price:2000000};
  await render(React.createElement(LogisticsMap,{...props,items:[updated],selected:updated}));
  assert.match(marker().element.textContent.replace(/\s/g,''),/2000000/);
@@ -239,11 +240,12 @@ test('publishing cargo switches away from the truck filter and displays it befor
   throw new Error('Unexpected request: '+action);
  };
  await render(React.createElement(App));await settle();
+ assert.match(document.querySelector('.kind-tabs .active').textContent,/Yuklar/);
+ await click(button('Mashinalar'));await settle();
  assert.match(document.querySelector('.kind-tabs .active').textContent,/Mashinalar/);
  await input(document.getElementById('from'),'Toshkent');await settle();assert.ok(oldFeed);
  await click(button('E’lon berish'));await click(button('Sinov e’lonini joylash'));await settle();
  assert.match(document.querySelector('.kind-tabs .active').textContent,/Yuklar/);
- assert.equal(sessionStorage.getItem('elogistika-feed-kind'),'cargo','refresh keeps the published listing kind');
  assert.equal(document.getElementById('from').value,'');assert.ok(newFeed);
  assert.equal(document.querySelector('.map-listing-card h2').textContent,publishedListing.title);
  const latest=requestCalls.filter(call=>call.action==='listings').at(-1);assert.equal(latest.params.fresh,'1');assert.equal(latest.params.kind,'cargo');
@@ -251,4 +253,25 @@ test('publishing cargo switches away from the truck filter and displays it befor
  assert.equal(document.querySelector('.map-listing-card h2').textContent,publishedListing.title);
  await act(async()=>newFeed({items:[publishedListing],demo:false}));
  assert.match(document.querySelector('.map-feed-summary').textContent,/1 ta yuk topildi/);
+});
+
+test('opening the map shows an existing cargo before selection even for a shipper with an old truck preference',async()=>{
+ stubBorder();sessionToken='test-session';sessionStorage.setItem('elogistika-feed-kind','truck');
+ const item=mapListing();
+ requestImpl=async(action,_body,_signal,params)=>{
+  if(action==='config')return {demo:false,telegram:false};
+  if(action==='me')return {user:{...user,role:'shipper'}};
+  if(action==='mine')return {items:[item]};
+  if(action==='listings')return {items:params.kind==='cargo'?[{...item,route:[]}]:[],demo:false};
+  if(action==='listing')return {item};
+  throw new Error('Unexpected request: '+action);
+ };
+ await render(React.createElement(App));await settle();
+ assert.match(document.querySelector('.kind-tabs .active').textContent,/Yuklar/);
+ assert.equal(document.querySelector('.map-listing-card'),null,'full card stays closed until a marker is clicked');
+ const marker=[...maps.at(-1).children].find(entity=>entity.element?.classList.contains('map-listing-pin'));
+ assert.ok(marker,'an existing cargo has a compact marker on initial load');
+ assert.match(marker.element.textContent,/12 t/);
+ await click(marker.element);
+ assert.equal(document.querySelector('.map-listing-card h2').textContent,item.title);
 });

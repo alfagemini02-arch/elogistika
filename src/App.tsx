@@ -12,7 +12,6 @@ const LogisticsMap=lazy(()=>import('./Map'));
 const AdminPortal=lazy(()=>import('./AdminPortal'));
 type FeedPage={items:Listing[];demo:boolean;nextCursor?:string|null};
 type ModalName='auth'|'create'|'offer'|'report'|'about'|'set-password'|null;
-function readFeedKind():'cargo'|'truck'|null{try{const value=sessionStorage.getItem('elogistika-feed-kind');return value==='cargo'||value==='truck'?value:null;}catch{return null;}}
 
 export default function App(){return window.location.pathname.replace(/\/+$/,'')==='/admin'?<Suspense fallback={<p>Admin panel yuklanmoqda…</p>}><AdminPortal/></Suspense>:<PublicApp/>;}
 function PublicApp(){
@@ -30,8 +29,8 @@ function PublicApp(){
  const [focusListing]=useState(()=>new URLSearchParams(window.location.search).get('listing')||'');
  const tripOpened=useRef(false),[listingSeed,setListingSeed]=useState<{item:Listing;reverse:boolean}>();
  const [demo,setDemo]=useState(false),[testLoginEnabled,setTestLoginEnabled]=useState(false),[loading,setLoading]=useState(true),[authChecking,setAuthChecking]=useState(true),[error,setError]=useState(''),[toast,setToast]=useState(''),[offline,setOffline]=useState(!navigator.onLine),[stale,setStale]=useState(false);
- const [view,setView]=useState(user&&!navigator.onLine?'trips':'map'),[modal,setModal]=useState<ModalName>(null),[kind,setKind]=useState<'cargo'|'truck'>(()=>readFeedKind()||'cargo'),[from,setFrom]=useState(''),[to,setTo]=useState(''),[query,setQuery]=useState('');
- const chooseKind=(value:'cargo'|'truck')=>{setKind(value);try{sessionStorage.setItem('elogistika-feed-kind',value);}catch{}};
+ const [view,setView]=useState(user&&!navigator.onLine?'trips':'map'),[modal,setModal]=useState<ModalName>(null),[kind,setKind]=useState<'cargo'|'truck'>('cargo'),[from,setFrom]=useState(''),[to,setTo]=useState(''),[query,setQuery]=useState('');
+ const chooseKind=(value:'cargo'|'truck')=>setKind(value);
  const [chip,setChip]=useState('all'),[filters,setFilters]=useState(false),[body,setBody]=useState(''),[payment,setPayment]=useState(''),[maxWeight,setMaxWeight]=useState(''),[verified,setVerified]=useState(false),[sort,setSort]=useState('new');
  const [dark,setDark]=useState(()=>localStorage.getItem('yolyuk-theme')==='dark'),[saved,setSaved]=useState<string[]>(()=>{try{return (JSON.parse(localStorage.getItem('yolyuk-saved')||'[]') as unknown[]).filter((id):id is string=>typeof id==='string'&&/^[0-9a-f-]{36}$/i.test(id)).slice(0,500);}catch{return [];}}),[snap,setSnap]=useState(1),[more,setMore]=useState(false);
  const [hasMore,setHasMore]=useState(false),[loadingMore,setLoadingMore]=useState(false),[matches,setMatches]=useState<{cargo:Listing;detour:number}[]>([]),[backhaul,setBackhaul]=useState<Listing[]>([]),[matchLoading,setMatchLoading]=useState(false);
@@ -82,7 +81,7 @@ function PublicApp(){
   let alive=true;let activeTelegram=telegram();let restoreTelegram=()=>{};
   const prepareTelegram=()=>{restoreTelegram();restoreTelegram=initializeTelegramView(activeTelegram);};
   const waitForTelegram=async()=>{for(let attempt=0;attempt<20;attempt++){const current=telegram();if(current?.initData)return current;await new Promise(resolve=>setTimeout(resolve,100));}return telegram();};
-  const applyUser=(next:User)=>{if(!alive)return;setUser(next);setKind(readFeedKind()||(next.role==='shipper'?'truck':'cargo'));if(!next.onboarding_complete)setView('profile');if(!next.onboarding_complete)notify("Telegram profilingiz aniqlandi. Telefon, ism va rolingizni tasdiqlab ro'yxatdan o'tishni yakunlang.");else if(!next.has_password&&!activeTelegram?.initData)setModal('set-password');};
+  const applyUser=(next:User)=>{if(!alive)return;setUser(next);if(!next.onboarding_complete)setView('profile');if(!next.onboarding_complete)notify("Telegram profilingiz aniqlandi. Telefon, ism va rolingizni tasdiqlab ro'yxatdan o'tishni yakunlang.");else if(!next.has_password&&!activeTelegram?.initData)setModal('set-password');};
   const init=async()=>{try{
    const cfg=await api<{demo:boolean;telegram:boolean;testLoginEnabled?:boolean}>('config');
    if(alive){setDemo(cfg.demo);setTestLoginEnabled(!!cfg.testLoginEnabled);}
@@ -143,12 +142,12 @@ function PublicApp(){
  },[focusListing,select,notify]);
  const toggleSave=(id:string)=>setSaved(s=>s.includes(id)?s.filter(v=>v!==id):[...s.slice(-499),id]);
  const requireUser=(fn:()=>void)=>{if(!user){if(authChecking){notify('Telegram orqali avtomatik kirish tekshirilmoqda.');return;}setModal('auth');return;}if(!user.onboarding_complete){setView('profile');notify('Avval telefon va profilingizni tasdiqlang.');return;}fn();};
- const navigate=(v:string)=>{setMore(false);if(['trips','profile'].includes(v)&&!user){if(authChecking){notify('Telegram orqali avtomatik kirish tekshirilmoqda.');return;}setModal('auth');return;}if(user&&!user.onboarding_complete&&v!=='profile'){setView('profile');notify("Avval ro'yxatdan o'tishni yakunlang.");return;}setView(v);setSelected(null);};
+ const navigate=(v:string)=>{setMore(false);if(['trips','profile'].includes(v)&&!user){if(authChecking){notify('Telegram orqali avtomatik kirish tekshirilmoqda.');return;}setModal('auth');return;}if(user&&!user.onboarding_complete&&v!=='profile'){setView('profile');notify("Avval ro'yxatdan o'tishni yakunlang.");return;}if(v==='map'){chooseKind('cargo');resetFilters();}setView(v);setSelected(null);};
  const reloadAll=()=>{
   if(showMap){feedVersion.current++;feedRequest.current?.abort();feedRequest.current=null;void refresh(true);}
   void loadMine();
  };
- const onAuth=(u:User)=>{setUser(u);closeModal();setKind(readFeedKind()||(u.role==='shipper'?'truck':'cargo'));if(!u.onboarding_complete){setView('profile');notify("Telefon, ism va rolingizni tasdiqlab ro'yxatdan o'tishni yakunlang.");}else if(!u.has_password)setModal('set-password');else notify('Hisobingizga kirdingiz.');};
+ const onAuth=(u:User)=>{setUser(u);closeModal();if(!u.onboarding_complete){setView('profile');notify("Telefon, ism va rolingizni tasdiqlab ro'yxatdan o'tishni yakunlang.");}else if(!u.has_password)setModal('set-password');else notify('Hisobingizga kirdingiz.');};
  const updateUser=(u:User)=>{setUser(u);if(u.onboarding_complete&&!u.has_password)setModal('set-password');};
  const logout=async()=>{try{await api('logout','POST',{});}catch{}await clearAuth();setUser(null);setMine([]);setView('map');setSelected(null);notify('Hisobdan chiqdingiz.');};
  const visible=useMemo(()=>{

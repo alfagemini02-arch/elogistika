@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { LocateFixed, Minus, Plus, Layers, MapPin, Truck, Package, X, Bookmark, ArrowUpRight, Weight, CalendarDays, Maximize2, ShieldCheck } from 'lucide-react';
 import { bodies, money, prettyDate, type Listing, type Point } from './domain';
 
-import { loadYandexMaps, markerContent, routeBounds, type YandexApi, type YEntity, type YMapInstance } from './yandex';
+import { loadYandexMaps, routeBounds, type YandexApi, type YEntity, type YMapInstance } from './yandex';
 import { buildRoadRoute, roadWaypoints } from './yandexRoute';
 import { listingStops } from './domain';
 export { loadYandexMaps, type YandexApi } from './yandex';
@@ -148,8 +148,9 @@ export default function LogisticsMap({items,selected,onSelect,dark,feedKey='',ow
    button.setAttribute('aria-pressed',String(active));
    paintMarker(button,item);
    button.addEventListener('click',event=>{event.stopPropagation();const entry=markers.current.get(item.id);if(entry)latest.current.onSelect(entry.item);});
-   const content=markerContent(button);button.style.transform='translate(-50%, calc(-100% - 8px))';
-   const marker=new ymaps.YMapMarker({coordinates:position,zIndex:active?2200:1800,hideOutsideViewport:true},content);
+   // Give the SDK a real-sized DOM element, not a zero-sized absolute wrapper.
+   button.style.position='relative';button.style.transform='translate(-50%, calc(-100% - 8px))';
+   const marker=new ymaps.YMapMarker({coordinates:position,zIndex:active?2200:1800,hideOutsideViewport:false},button);
    instance.addChild(marker);markers.current.set(item.id,{entity:marker,button,item,position,active});
   }
   for(const [id,entry] of clusterMarkers.current){
@@ -170,7 +171,8 @@ export default function LogisticsMap({items,selected,onSelect,dark,feedKey='',ow
     const entry=clusterMarkers.current.get(id);
     if(entry){setClusterIds(entry.cluster.ids);instance.update({location:{center:entry.cluster.position,zoom:Math.min(18,instance.zoom+1),duration:280}});}
    };
-   const entity=new ymaps.YMapMarker({coordinates:cluster.position,zIndex:1850,hideOutsideViewport:true},markerContent(button));
+   button.style.position='relative';button.style.transform='translate(-50%, -50%)';
+   const entity=new ymaps.YMapMarker({coordinates:cluster.position,zIndex:1850,hideOutsideViewport:false},button);
    button.style.top=cluster.besideSelected?'20px':'0';
    instance.addChild(entity);clusterMarkers.current.set(id,{entity,button,cluster});
   }
