@@ -63,7 +63,7 @@ for(const extension of ['.ts','.tsx'])require.extensions[extension]=(module,file
 };
 const {ListingForm,Modal}=require('../src/Forms.tsx');
 const RouteEditor=require('../src/RouteEditor.tsx').default;
-const {default:LogisticsMap,groupMarkers}=require('../src/Map.tsx');
+const {default:LogisticsMap,groupMarkers,clusterExpansionZoom}=require('../src/Map.tsx');
 const App=require('../src/App.tsx').default;
 const {cities}=require('../src/domain.ts');
 const {routeKey}=require('../src/listingDraft.ts');
@@ -73,6 +73,10 @@ async function render(element){if(!root)root=createRoot(document.getElementById(
 async function settle(){await act(async()=>{await new Promise(resolve=>setTimeout(resolve,950))});}
 const button=text=>[...document.querySelectorAll('button')].find(b=>b.textContent.includes(text));
 async function click(element){assert.ok(element);await act(async()=>{element.click()});}
+async function mapZoom(zoom){await act(async()=>{
+ const map=maps.at(-1);map.zoom=zoom;
+ for(const entity of map.children)entity.options?.onUpdate?.({location:{zoom},mapInAction:false});
+});}
 async function input(element,value){assert.ok(element);await act(async()=>{
  const proto=element.tagName==='SELECT'?window.HTMLSelectElement.prototype:window.HTMLInputElement.prototype;
  Object.getOwnPropertyDescriptor(proto,'value').set.call(element,value);
@@ -208,22 +212,73 @@ test('co-located listings remain reachable at maximum zoom and selected listing 
  assert.equal([...selected.clusters.values()][0].besideSelected,true);
 });
 
-test('map markers display safe price labels, update data and open a usable selected card',async()=>{
+test('zoomed-out counts become safe price-free icons and open an updated detail card',async()=>{
  stubBorder();let picked,saved=0,opened=0;
  const item=mapListing({title:'<img src=x onerror=alert(1)>'});
  const props={items:[item],selected:null,onSelect:value=>{picked=value},dark:false,onSave:()=>saved++,onOpenDetails:()=>opened++,onDismiss:()=>{}};
  await render(React.createElement(LogisticsMap,props));
+ const count=[...maps.at(-1).children].find(entity=>entity.element?.classList.contains('map-marker-cluster'));
+ assert.equal(count.element.textContent,'1');
+ await click(count.element);
+ assert.equal(maps.at(-1).updates.at(-1).location.zoom,10);assert.equal(picked,undefined);
+ await mapZoom(10);
  const marker=()=>[...maps.at(-1).children].find(entity=>entity.element?.classList.contains('map-listing-pin'));
- assert.ok(marker());assert.match(marker().element.textContent,/so‘m/);assert.equal(marker().element.querySelector('img'),null);
+ assert.ok(marker());assert.equal(marker().element.textContent,'');assert.equal(marker().element.querySelector('img'),null);
+ assert.ok(marker().element.querySelector('svg'));assert.ok(marker().element.getAttribute('aria-label').includes(item.title));
+ assert.equal(maps.at(-1).children.has(count),false,'old count is removed after zooming in');
  assert.equal(marker().element.tagName,'BUTTON');assert.equal(marker().options.hideOutsideViewport,false);
  await click(marker().element);assert.equal(picked.id,item.id);
  const updated={...item,price:2000000};
  await render(React.createElement(LogisticsMap,{...props,items:[updated],selected:updated}));
- assert.match(marker().element.textContent.replace(/\s/g,''),/2000000/);
+ assert.equal(marker().element.textContent,'');
+ assert.match(document.querySelector('.map-card-price').textContent.replace(/\s/g,''),/2000000/);
  assert.ok(document.querySelector('.map-listing-card'));assert.equal(document.querySelector('.map-listing-card h2').textContent,item.title);
  await click(document.querySelector('.map-listing-card [aria-label="E’lonni saqlash"]'));assert.equal(saved,1);
  await click(document.querySelector('.map-listing-card>.primary'));assert.equal(opened,1);
  assert.ok(maps.at(-1).updates.some(update=>update.location?.bounds));
+ await render(React.createElement(LogisticsMap,{...props,items:[updated],selected:null}));
+ await mapZoom(6);assert.equal(marker(),undefined,'zooming out removes the individual icon');
+ assert.equal([...maps.at(-1).children].filter(entity=>entity.element?.classList.contains('map-marker-cluster')).length,1);
+});
+
+test('screen-space grouping conserves counts, ignores result ordering and splits with zoom',()=>{
+ const first=mapListing({id:'a',pickup:[69,41]}),second=mapListing({id:'b',pickup:[69.03,41]}),far=mapListing({id:'c',pickup:[60,41]});
+ const items=[first,second,far];
+ const distant=groupMarkers(items,undefined,6);
+ assert.equal(distant.individual.length,0);assert.deepEqual([...distant.clusters.values()].map(group=>group.count),[2,1]);
+ assert.deepEqual(groupMarkers([...items].reverse(),undefined,6),distant);
+ const expanded=clusterExpansionZoom([first,second],6);
+ assert.ok(expanded>=10&&expanded<=18);
+ const near=groupMarkers(items,undefined,expanded);
+ assert.equal(near.individual.length,3);assert.equal(near.clusters.size,0);
+ for(const zoom of [6,10,14,18]){
+  const group=groupMarkers(items,'a',zoom),ids=[...group.individual.map(item=>item.id),...[...group.clusters.values()].flatMap(cluster=>cluster.ids)];
+  assert.deepEqual(ids.sort(),['a','b','c']);assert.equal(new Set(ids).size,3);
+ }
+});
+
+test('nearby points across a grid boundary remain in one cluster',()=>{
+ const zoom=6,scale=256*2**zoom,boundary=157*72;
+ const longitude=x=>x/scale*360-180;
+ const items=[mapListing({id:'a',pickup:[longitude(boundary-1),41]}),mapListing({id:'b',pickup:[longitude(boundary+1),41]})];
+ const group=groupMarkers(items,undefined,zoom);
+ assert.equal(group.clusters.size,1);assert.equal([...group.clusters.values()][0].count,2);
+});
+
+test('co-located counts expand then offer every listing at maximum zoom without new requests',async()=>{
+ stubBorder();let picked;
+ const items=[mapListing({id:'a'}),mapListing({id:'b'})];
+ await render(React.createElement(LogisticsMap,{items,selected:null,onSelect:item=>{picked=item},dark:false}));
+ const cluster=()=>[...maps.at(-1).children].find(entity=>entity.element?.classList.contains('map-marker-cluster'));
+ assert.equal(cluster().element.textContent,'2');
+ await click(cluster().element);assert.equal(document.querySelector('.map-cluster-card'),null);
+ assert.equal(maps.at(-1).updates.at(-1).location.zoom,18);
+ await mapZoom(18);await click(cluster().element);
+ assert.equal(document.querySelectorAll('.map-cluster-list>button').length,2);
+ await click(document.querySelectorAll('.map-cluster-list>button')[1]);assert.equal(picked.id,'b');
+ assert.equal(requestCalls.length,0,'clustering needs no backend calls');
+ await render(React.createElement(LogisticsMap,{items:[],selected:null,onSelect:()=>{},dark:false}));
+ assert.equal(cluster(),undefined);assert.equal(document.querySelector('.map-cluster-card'),null);
 });
 
 test('publishing cargo switches away from the truck filter and displays it before the fresh feed returns',async()=>{
@@ -269,9 +324,12 @@ test('opening the map shows an existing cargo before selection even for a shippe
  await render(React.createElement(App));await settle();
  assert.match(document.querySelector('.kind-tabs .active').textContent,/Yuklar/);
  assert.equal(document.querySelector('.map-listing-card'),null,'full card stays closed until a marker is clicked');
+ const cluster=[...maps.at(-1).children].find(entity=>entity.element?.classList.contains('map-marker-cluster'));
+ assert.equal(cluster.element.textContent,'1','an existing cargo is counted on initial load');
+ await mapZoom(11);
  const marker=[...maps.at(-1).children].find(entity=>entity.element?.classList.contains('map-listing-pin'));
- assert.ok(marker,'an existing cargo has a compact marker on initial load');
- assert.match(marker.element.textContent,/12 t/);
+ assert.ok(marker,'zooming in reveals the compact cargo icon');
+ assert.equal(marker.element.textContent,'');assert.match(marker.element.getAttribute('aria-label'),/12 t/);
  await click(marker.element);
  assert.equal(document.querySelector('.map-listing-card h2').textContent,item.title);
 });

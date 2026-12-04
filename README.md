@@ -11,14 +11,15 @@ Yuk egalari, haydovchilar va dispetcherlar uchun xarita asosidagi veb-ilova va T
 ### E’lonni xaritada ko‘rish
 
 - E’lon saqlangach uning turi avtomatik tanlanadi, qidiruv filtrlari tozalanadi va e’lon kartochkasi xaritada ochiladi. Natijalar serverdan keshlanmagan so‘rov orqali yangilanadi; avvalgi filtr javobi yangi holatni almashtirmaydi.
-- Yuklar to‘q sariq, transportlar ko‘k belgi bilan ajratiladi. Belgida narx, sig‘im va yo‘nalish ko‘rinadi. Belgini bosing: kartochkada jo‘nash vaqti, kuzov turi, saqlash va tafsilotlarni ochish tugmalari bor.
-- Bir joydagi e’lonlar son bilan guruhlanadi. Guruhni bossangiz shu joydagi e’lonlarning tanlash ro‘yxati ochiladi. Bir xil koordinatadagi e’lonlar maksimal yaqinlashtirishda ham tanlanadi.
+- Uzoqdan yuklangan e’lonlar sonli doiralarda ko‘rinadi; bitta e’lon ham «1» bilan belgilanadi. Yaqinlashtirganda (zoom 10 dan) ajralgan nuqtalar 44 px o‘lchamdagi narxsiz yuk/mashina ikonkasiga aylanadi. Yuklar to‘q sariq, transportlar ko‘k. Belgini bosing: batafsil kartochkada narx, yo‘nalish, sig‘im, jo‘nash vaqti, saqlash va bog‘lanish tugmalari bor.
+- Doira bosilganda xarita guruh ajraladigan masshtabgacha yaqinlashadi. Bir xil koordinatadagi e’lonlar maksimal yaqinlashtirishda ro‘yxat orqali tanlanadi; tanlangan e’lon alohida belgi bo‘lib qoladi. Sonlar joriy filtr bilan yuklangan e’lonlarga tegishli; «Yana yuklash» ularni to‘ldiradi.
+- Guruhlash brauzerda, ekran masofasiga qarab bajariladi (uzoqdan 72 px, yaqindan 56 px). Qo‘shni kataklar ham hisobga olinadi. Zoom tugaganda qayta hisoblanadi, serverga qo‘shimcha so‘rov yoki yangi xarita paketi kerak emas. Yondashuvlar: [Yandex klasterlash](https://yandex.com/maps-api/docs/js-api/object/markers/YMapClusterer.html), [Mapbox doira va yaqinlashtirish namunasi](https://docs.mapbox.com/mapbox-gl-js/example/cluster/).
 - Xaritaning kengaytirish belgisi barcha yuklangan e’lonlarni ekranga sig‘diradi. Ro‘yxat sahifalangan bo‘lsa, filtr panelidagi **Yana e’lonlarni ko‘rsatish** tugmasidan foydalaning.
 - Xarita ilk ochilganda **Yuklar** ko‘rsatiladi; Telegram yoki telefon orqali kirish bu bo‘limni avtomatik almashtirmaydi. Navigatsiyadagi **Xarita** tugmasi yuklarni filtrsiz ochadi. Transportni izlash uchun **Mashinalar**ni qo‘lda tanlang.
-- E’lon belgisi Yandex `YMapMarker`ga bevosita o‘lchamli HTML tugma sifatida beriladi. Ixcham belgi xarita ochilishi bilan ko‘rinadi; to‘liq kartochka uni bosganda ochiladi.
+- E’lon belgisi Yandex `YMapMarker`ga bevosita o‘lchamli HTML tugma sifatida beriladi. Uzoqdan sonli doira, yaqindan ikonka ko‘rinadi; ikonka bosilganda to‘liq kartochka ochiladi.
 - Telefon raqami umumiy xarita belgilariga chiqarilmaydi; aloqa olish avvalgi avtorizatsiya qoidalari bo‘yicha tafsilotlar oynasida bajariladi.
 
-2026-12-03 dagi ushbu UI o‘zgarishlari uchun lokal test, build va brauzer sinovi ishga tushirilmadi. `tests/listing-flow.test.cjs` ichida saqlangan e’lonni callback orqali qaytarish, eski so‘rovni rad etish, filtrni almashtirish, marker va guruhlar bo‘yicha CI regressiya tekshiruvlari qo‘shildi.
+2026-12-04 dagi ushbu UI o‘zgarishlari uchun lokal test, build va brauzer sinovi ishga tushirilmadi. `tests/listing-flow.test.cjs` ichida e’lonlar soni saqlanishi, zoom bilan guruhlarning ajralishi, eski belgilar olib tashlanishi, bir manzildagi e’lonlarni tanlash va narxsiz ikonka orqali kartochka ochilishi bo‘yicha CI regressiya tekshiruvlari yozildi.
 
 ```text
 E-Logistika/

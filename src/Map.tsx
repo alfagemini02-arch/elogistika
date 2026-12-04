@@ -10,7 +10,8 @@ export { loadYandexMaps, type YandexApi } from './yandex';
 type BorderGeometry={type:'Polygon';coordinates:Point[][]}|{type:'MultiPolygon';coordinates:Point[][][]};
 type BorderCollection={features?:{geometry?:BorderGeometry}[]};
 
-type MapCluster={position:Point;count:number;ids:string[];besideSelected:boolean};
+type MapCluster={position:Point;count:number;ids:string[];besideSelected:boolean;kind:'cargo'|'truck'|'mixed'};
+const DETAIL_ZOOM=10,MAX_ZOOM=18;
 const validPoint=(point:unknown):point is Point=>Array.isArray(point)&&point.length===2&&point.every(Number.isFinite);
 const markerPosition=(item:Listing)=>item.kind==='truck'&&validPoint(item.position)?item.position:item.pickup;
 
@@ -23,33 +24,61 @@ function paintMarker(button:HTMLButtonElement,item:Listing){
  const path=document.createElementNS('http://www.w3.org/2000/svg','path');
  path.setAttribute('d',item.kind==='truck'?'M3 5h11v12H3z M14 9h4l3 4v4h-7 M5 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0 M15 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0':'m12 3 9 5-9 5-9-5 9-5z M3 8v9l9 5 9-5V8 M12 13v9 M7 5l10 5');
  icon.appendChild(path);head.appendChild(icon);
- const price=document.createElement('strong');price.textContent=item.price?money(item.price)+' so‘m':'Kelishiladi';head.appendChild(price);
- const info=document.createElement('span');info.className='map-pin-info';info.textContent=`${item.kind==='truck'?item.free_weight:item.weight} t · ${item.origin} → ${item.destination}`;
- button.append(head,info);
+ button.append(head);
 }
 
 export function groupMarkers(items:Listing[],selectedId:string|undefined,zoom:number){
  const clusters=new Map<string,MapCluster>();
- const scale=256*2**zoom,cells=new Map<string,Listing[]>(),individual:Listing[]=[];
- for(const item of items){
+ const scale=256*2**zoom,radius=zoom<DETAIL_ZOOM?72:56,individual:Listing[]=[];
+ type Group={x:number;y:number;members:Listing[]};
+ const cells=new Map<string,Group[]>(),groups:Group[]=[];
+ // Screen-space distance keeps neighbouring points together across grid edges.
+ // Stable ordering prevents server result order from shuffling the clusters.
+ for(const item of [...items].sort((a,b)=>a.id.localeCompare(b.id))){
   if(!validPoint(markerPosition(item)))continue;
   const [lng,lat]=markerPosition(item);
   const sine=Math.sin(Math.max(-85,Math.min(85,lat))*Math.PI/180);
   const x=(lng+180)/360*scale,y=(.5-Math.log((1+sine)/(1-sine))/(4*Math.PI))*scale;
-  const cell=zoom+':'+Math.floor(x/160)+':'+Math.floor(y/80);
-  const group=cells.get(cell);
-  if(group)group.push(item);else cells.set(cell,[item]);
+  const cx=Math.floor(x/radius),cy=Math.floor(y/radius);
+  let nearest:Group|undefined,best=radius*radius;
+  for(let dx=-1;dx<=1;dx++)for(let dy=-1;dy<=1;dy++){
+   for(const candidate of cells.get(`${cx+dx}:${cy+dy}`)||[]){
+    const distance=(candidate.x-x)**2+(candidate.y-y)**2;
+    if(distance<=best){nearest=candidate;best=distance;}
+   }
+  }
+  if(nearest)nearest.members.push(item);
+  else{const group={x,y,members:[item]},cell=`${cx}:${cy}`;groups.push(group);const bucket=cells.get(cell);if(bucket)bucket.push(group);else cells.set(cell,[group]);}
  }
- for(const [cell,members] of cells){
-  if(members.length===1){individual.push(members[0]);continue;}
+ for(const {members} of groups){
   const selected=members.find(item=>item.id===selectedId);
   if(selected)individual.push(selected);
   const others=members.filter(item=>item.id!==selectedId);
+  if(!others.length)continue;
+  if(others.length===1&&!selected&&zoom>=DETAIL_ZOOM){individual.push(others[0]);continue;}
   const center:Point=[0,0];
   for(const member of others){const [lng,lat]=markerPosition(member);center[0]+=lng;center[1]+=lat;}
-  clusters.set(cell,{position:[center[0]/others.length,center[1]/others.length],count:others.length,ids:others.map(item=>item.id),besideSelected:!!selected});
+  clusters.set(members[0].id,{position:[center[0]/others.length,center[1]/others.length],count:others.length,ids:others.map(item=>item.id),besideSelected:!!selected,kind:others.every(item=>item.kind===others[0].kind)?others[0].kind:'mixed'});
  }
  return {individual,clusters};
+}
+
+export function clusterExpansionZoom(items:Listing[],zoom:number){
+ if(items.length===1)return Math.min(MAX_ZOOM,Math.max(DETAIL_ZOOM,Math.floor(zoom)+1));
+ for(let next=Math.floor(zoom)+1;next<=MAX_ZOOM;next++){
+  const group=groupMarkers(items,undefined,next);
+  if(group.individual.length+group.clusters.size>1)return next;
+ }
+ return MAX_ZOOM;
+}
+
+function paintCluster(button:HTMLButtonElement,cluster:MapCluster,zoom:number){
+ const action=zoom>=MAX_ZOOM?'E’lonlarni ko‘rish':cluster.count===1&&zoom>=DETAIL_ZOOM?'E’lonni ochish':'Yaqinlashtirish';
+ button.className=`map-marker-cluster ${cluster.kind}`;
+ button.dataset.size=cluster.count>=100?'large':cluster.count>=10?'medium':'small';
+ button.textContent=String(cluster.count);
+ button.title=`${cluster.count} ta e’lon. ${action}`;button.setAttribute('aria-label',button.title);
+ button.style.top=cluster.besideSelected?'28px':'0';
 }
 
 let borderLoader:Promise<Point[][][]>|null=null;
@@ -79,7 +108,7 @@ export default function LogisticsMap({items,selected,onSelect,dark,feedKey='',ow
  const [clusterIds,setClusterIds]=useState<string[]>([]);
  const clusterItems=useMemo(()=>validItems.filter(item=>clusterIds.includes(item.id)),[validItems,clusterIds]);
  const autoFitKey=useRef<string|null>(null);
- const route=useRef<YEntity|null>(null),scheme=useRef<YEntity|null>(null),latest=useRef({onSelect,dark});latest.current={onSelect,dark};
+ const route=useRef<YEntity|null>(null),scheme=useRef<YEntity|null>(null),latest=useRef({onSelect,dark,items:validItems});latest.current={onSelect,dark,items:validItems};
  const [ready,setReady]=useState(false),[message,setMessage]=useState(''),[mapAttempt,retryMap]=useState(0),[routeAttempt,retryRoute]=useState(0),[routeFailed,setRouteFailed]=useState(false);
 
  useEffect(()=>{
@@ -106,7 +135,7 @@ export default function LogisticsMap({items,selected,onSelect,dark,feedKey='',ow
   return()=>{active=false;setReady(false);markers.current.clear();clusterMarkers.current.clear();route.current=null;scheme.current=null;map.current?.destroy?.();map.current=null;api.current=null;if(root.current)root.current.replaceChildren();};
  },[mapAttempt]);
 
- useEffect(()=>{setClusterIds([]);},[selected?.id,feedKey]);
+ useEffect(()=>{setClusterIds([]);},[selected?.id,feedKey,zoomBand]);
  useEffect(()=>{
   if(!ready||!map.current||!root.current)return;
   const updateMargins=()=>{
@@ -157,26 +186,30 @@ export default function LogisticsMap({items,selected,onSelect,dark,feedKey='',ow
    if(!grouped.clusters.has(id)){instance.removeChild(entry.entity);clusterMarkers.current.delete(id);}
   }
   for(const [id,cluster] of grouped.clusters){
-   const previous=clusterMarkers.current.get(id),label=cluster.count+' ta e’lon. Ro‘yxatni ochish';
+   const previous=clusterMarkers.current.get(id);
    if(previous){
-    if(previous.cluster.count!==cluster.count){previous.button.textContent=cluster.count+' ta e’lon';previous.button.setAttribute('aria-label',label);}
-    previous.button.style.top=cluster.besideSelected?'20px':'0';
+    paintCluster(previous.button,cluster,zoomBand);
     if(previous.cluster.position.some((coordinate,index)=>coordinate!==cluster.position[index]))previous.entity.update?.({coordinates:cluster.position});
     previous.cluster=cluster;continue;
    }
    const button=document.createElement('button');
-   button.type='button';button.className='map-marker-cluster';button.textContent=cluster.count+' ta e’lon';button.setAttribute('aria-label',label);
+   button.type='button';paintCluster(button,cluster,zoomBand);
    button.onclick=event=>{
     event.stopPropagation();
     const entry=clusterMarkers.current.get(id);
-    if(entry){setClusterIds(entry.cluster.ids);instance.update({location:{center:entry.cluster.position,zoom:Math.min(18,instance.zoom+1),duration:280}});}
+    if(!entry)return;
+    const memberIds=new Set(entry.cluster.ids),members=latest.current.items.filter(item=>memberIds.has(item.id));
+    if(!members.length)return;
+    if(members.length===1&&instance.zoom>=DETAIL_ZOOM){setClusterIds([]);latest.current.onSelect(members[0]);return;}
+    if(instance.zoom>=MAX_ZOOM-.1){setClusterIds(entry.cluster.ids);return;}
+    setClusterIds([]);
+    instance.update({location:{center:entry.cluster.position,zoom:clusterExpansionZoom(members,instance.zoom),duration:350}});
    };
    button.style.position='relative';button.style.transform='translate(-50%, -50%)';
    const entity=new ymaps.YMapMarker({coordinates:cluster.position,zIndex:1850,hideOutsideViewport:false},button);
-   button.style.top=cluster.besideSelected?'20px':'0';
    instance.addChild(entity);clusterMarkers.current.set(id,{entity,button,cluster});
   }
- },[grouped,selected?.id,ready]);
+ },[grouped,selected?.id,ready,zoomBand]);
 
  useEffect(()=>{
   if(!ready||!map.current||!api.current)return;
