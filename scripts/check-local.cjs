@@ -8,12 +8,13 @@ const declarations = `
 declare module '@neondatabase/serverless' {
  type Rows=Record<string,any>[];
  interface SQL { (s:TemplateStringsArray,...values:any[]):Promise<Rows>; transaction(q:Promise<Rows>[]):Promise<Rows[]>; }
+ export type NeonQueryFunction<A= false,B= false> = SQL;
  export function neon(url:string):SQL;
 }
 declare module 'dexie' {
- type Collection<T>={equals(x:any):Collection<T>;filter(fn:(v:T)=>boolean):Collection<T>;delete():Promise<void>;sortBy(k:keyof T):Promise<T[]>};
- export type EntityTable<T,K>={where(k:keyof T):Collection<T>;put(v:T):Promise<any>;get(x:any):Promise<T|undefined>;delete(x:any):Promise<void>;update(x:any,v:Partial<T>):Promise<any>};
- export default class Dexie {constructor(n:string);version(n:number):{stores(x:any):void};}
+ type Collection<T>={equals(x:any):Collection<T>;filter(fn:(v:T)=>boolean):Collection<T>;delete():Promise<void>;reverse():Collection<T>;offset(n:number):Collection<T>;sortBy(k:keyof T):Promise<T[]>};
+ export type EntityTable<T,K>={where(k:keyof T):Collection<T>;orderBy(k:keyof T):Collection<T>;put(v:T):Promise<any>;get(x:any):Promise<T|undefined>;delete(x:any):Promise<void>;update(x:any,v:Partial<T>):Promise<any>};
+ export default class Dexie {constructor(n:string);version(n:number):{stores(x:any):{upgrade(fn:(tx:{table(name:string):{clear():Promise<void>}})=>unknown):void}};}
 }
 interface ImportMeta {env:Record<string,any>}
 `;

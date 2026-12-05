@@ -7,7 +7,8 @@ import { z } from 'zod';
 import { roadRoute, type RoadRoute } from '../src/roadRoute.js';
 import { listingSchema, pointSchema, profileSchema, matchCargo, listingStops, listingRoutePoints, listingLots, handlingSchema, privateHandlingSchema, quoteSchema, type Point, type User, type Listing } from '../src/domain.js';
 import { demoListings } from '../src/demo.js';
-import { dispatchRequest, flushDispatch, validateTripQuote } from '../src/dispatchServer.js';
+import { workflowRequest } from '../src/workflowServer.js';
+import { photoSchema, dispatchRequest, flushDispatch, validateTripQuote } from '../src/dispatchServer.js';
 type AdminActor={id:string;username:string;name:string;super_admin:boolean};
 const phoneSchema=z.string().trim().regex(/^\+998\d{9}$/,'Telefon +998901234567 shaklida bo‘lsin.');
 const passwordSchema=z.string().min(8).max(128);
@@ -36,11 +37,12 @@ const uid=(v:unknown)=>z.uuid().parse(v);
 const numberFields=['weight','volume','length','free_weight','free_volume','free_length','price','distance_km','rating'];
 function listing(row:Record<string,unknown>):Listing {
  const copy={...row};
- delete copy.pickup_geom;delete copy.dropoff_geom;delete copy.route_geom;delete copy.private_handling;
+ if(Array.isArray(copy.stops))copy.stops=copy.stops.map((stop:any)=>({label:stop.label,point:stop.point,note:'',confirmed:stop.confirmed}));
+  delete copy.pickup_geom;delete copy.dropoff_geom;delete copy.route_geom;delete copy.private_handling;
  for(const key of numberFields)if(copy[key]!=null)copy[key]=Number(copy[key]);
  return copy as unknown as Listing;
 }
-const ownListing=(row:Record<string,unknown>)=>({...listing(row),private_handling:privateHandlingSchema.safeParse(row.private_handling).data});
+const ownListing=(row:Record<string,unknown>)=>({...listing(row),stops:row.stops as Listing['stops'],private_handling:privateHandlingSchema.safeParse(row.private_handling).data});
 function publicUser(u:Record<string,unknown>):User {return {id:String(u.id),name:String(u.name),phone:String(u.phone||''),phone_verified:!!u.phone_verified_at,onboarding_complete:!!u.onboarding_complete,has_password:!!u.password_hash,role:u.role as User['role'],verified:!!u.verified,admin:!!u.admin,telegram_id:u.telegram_id?String(u.telegram_id):undefined,telegram_username:u.telegram_username?String(u.telegram_username):undefined,tracking_trip:u.tracking_trip as string|null};}
 async function actor(req:IncomingMessage,sql:DB){const token=req.headers.authorization?.replace(/^Bearer /,'');if(!token||token.length>200)fail(401,'Davom etish uchun hisobingizga kiring.');const rows=await sql`SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=${digest(token!)} AND s.expires_at>now() AND NOT u.suspended`;if(!rows.length)fail(401,'Sessiya tugagan. Qaytadan kiring.');if(rows[0].phone===TEST_PHONE&&!testLoginEnabled())fail(401,'Sinov hisobi o‘chirilgan. Oddiy hisob bilan kiring.');return publicUser(rows[0]);}
 async function adminActor(req:IncomingMessage,sql:DB){const raw=req.headers['x-admin-token'],token=Array.isArray(raw)?raw[0]:raw;if(!token||token.length>200)fail(401,'Admin sessiyasiga kiring.');const rows=await sql`SELECT a.* FROM admin_sessions s JOIN admin_accounts a ON a.id=s.admin_id WHERE s.token_hash=${digest(token!)} AND s.expires_at>now() AND NOT a.disabled`;if(!rows.length)fail(401,'Admin sessiyasi tugagan. Qaytadan kiring.');return {id:String(rows[0].id),username:String(rows[0].username),name:String(rows[0].name),super_admin:!!rows[0].super_admin} satisfies AdminActor;}
@@ -227,7 +229,7 @@ export async function handler(req:IncomingMessage & {body?:unknown},res:ServerRe
    if(action==='dispatch-cron'&&method==='GET'){
     const secret=process.env.CRON_SECRET;
     if(!secret||!safeEqualText(req.headers.authorization||'','Bearer '+secret))fail(401,'Ruxsat yo‘q.');
-    return reply({processed:await flushDispatch(sql,telegramSend,{},20)});
+    return reply({processed:await flushDispatch(sql,telegramSend,{},100)});
    }
   if(action==='health'&&method==='GET'){
     await sql`SELECT stops,route_guides,cargo_lots,handling,private_handling FROM listings LIMIT 0`;
@@ -317,7 +319,9 @@ export async function handler(req:IncomingMessage & {body?:unknown},res:ServerRe
   if(action==='listings'&&method==='GET'){
    const kind=z.enum(['cargo','truck']).nullable().parse(url.searchParams.get('kind'));const from=z.string().max(100).parse(url.searchParams.get('from')||'');const to=z.string().max(100).parse(url.searchParams.get('to')||'');
     const search=String(url.searchParams.get('query')||'').trim().slice(0,120),body=String(url.searchParams.get('body')||''),payment=String(url.searchParams.get('payment')||''),chip=String(url.searchParams.get('chip')||'');
-    const sort=z.enum(['new','price','weight']).parse(url.searchParams.get('sort')||'new');
+    const sort=z.enum(['new','price','price_desc','weight']).parse(url.searchParams.get('sort')||'new');
+    const nearRaw=url.searchParams.get('near');const near=nearRaw?pointSchema.parse(JSON.parse(nearRaw)):null;
+    const radius=z.coerce.number().min(1).max(150).parse(url.searchParams.get('radius')||30);
     const rawCursor=url.searchParams.get('cursor');
     const cursor=rawCursor?z.object({sort:z.literal(sort),value:z.number(),at:z.iso.datetime({offset:true}),id:z.uuid()}).parse(JSON.parse(Buffer.from(rawCursor,'base64url').toString('utf8'))):null;
    const maxWeight=z.coerce.number().min(0).max(100).parse(url.searchParams.get('maxWeight')||0),verified=url.searchParams.get('verified')==='true';
@@ -331,10 +335,11 @@ export async function handler(req:IncomingMessage & {body?:unknown},res:ServerRe
       to_char(l.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') cursor_at,
       ordering.value sort_value,u.name owner_name,u.role owner_role,u.verified
      FROM listings l JOIN users u ON u.id=l.owner_id
-     CROSS JOIN LATERAL (SELECT CASE ${sort}::text WHEN 'price' THEN -l.price::float8 WHEN 'weight' THEN l.weight ELSE 0::float8 END AS value) ordering
+     CROSS JOIN LATERAL (SELECT CASE ${sort}::text WHEN 'price' THEN CASE WHEN l.price=0 THEN -1000000001::float8 ELSE -l.price::float8 END WHEN 'price_desc' THEN l.price::float8 WHEN 'weight' THEN l.weight ELSE 0::float8 END AS value) ordering
      WHERE l.status='active' AND l.expires_at>now() AND NOT u.suspended AND (${kind}::text IS NULL OR l.kind=${kind})
-      AND (${from}='' OR l.origin ILIKE ${'%'+from+'%'}) AND (${to}='' OR l.destination ILIKE ${'%'+to+'%'})
+      AND logistics_place_matches(l.origin,l.pickup,${from}) AND logistics_place_matches(l.destination,l.dropoff,${to})
       AND (${search}='' OR l.title ILIKE ${'%'+search+'%'} OR l.origin ILIKE ${'%'+search+'%'} OR l.destination ILIKE ${'%'+search+'%'})
+ AND (${near===null} OR ST_DWithin(l.pickup_geom::geography,ST_SetSRID(ST_MakePoint(${near?.[0]??69},${near?.[1]??41}),4326)::geography,${radius*1000}))
  AND (${body}='' OR l.body=${body}) AND (${payment}='' OR l.payment=${payment})
  AND (NOT ${verified} OR u.verified)
   AND (${maxWeight}=0 OR l.kind='truck' AND l.free_weight>=${maxWeight} OR l.kind='cargo' AND l.weight<=${maxWeight})
@@ -385,6 +390,13 @@ export async function handler(req:IncomingMessage & {body?:unknown},res:ServerRe
       FROM bookings WHERE status='cancelled' AND updated_at>=now()-interval '30 days'
       GROUP BY 1 ORDER BY 2 DESC,1 LIMIT 6`;
      return reply({metrics:stats[0],reasons});
+    }
+    if(action==='admin-operations'&&method==='GET'){
+     const [items,queue]=await Promise.all([sql`SELECT id,booking_id,actor_id,kind,data,created_at,resolution,resolved_at FROM trip_records WHERE kind='issue' ORDER BY resolved_at NULLS FIRST,created_at DESC LIMIT 100`,sql`SELECT count(*) FILTER(WHERE attempts<5)::int pending,count(*) FILTER(WHERE attempts>=5)::int failed,min(ready_at) oldest FROM trip_notifications WHERE finished_at IS NULL`]);return reply({items,queue:queue[0]});
+    }
+    if(action==='admin-operations'&&method==='PATCH'){
+     const b=z.object({id:z.uuid(),resolution:z.string().trim().min(10).max(1500)}).parse(await readBody(req));
+     await sql.transaction([sql`UPDATE trip_records SET resolution=${b.resolution},resolved_at=now(),resolved_by=${admin.id} WHERE id=${b.id} AND kind='issue'`,adminAudit(sql,admin,'resolve','trip-issue',b.id,{resolution:b.resolution}),sql`INSERT INTO trip_notifications(recipient_id,booking_id,kind) SELECT c.owner_id,b.id,'message' FROM trip_records r JOIN bookings b ON b.id=r.booking_id JOIN listings c ON c.id=b.cargo_id WHERE r.id=${b.id} UNION SELECT t.owner_id,b.id,'message' FROM trip_records r JOIN bookings b ON b.id=r.booking_id JOIN listings t ON t.id=b.truck_id WHERE r.id=${b.id}`]);return reply({ok:true});
     }
     if(action==='admin-me'&&method==='GET')return reply({admin});
     if(action==='admin-logout'&&method==='POST'){const raw=req.headers['x-admin-token'],token=Array.isArray(raw)?raw[0]:raw!;await sql`DELETE FROM admin_sessions WHERE token_hash=${digest(token)}`;return reply({ok:true});}
@@ -467,6 +479,21 @@ export async function handler(req:IncomingMessage & {body?:unknown},res:ServerRe
     }
    }
   const user=await actor(req,sql);
+  if(['assets','questions','trip-records','vehicle-calendar'].includes(action)){
+   if(method!=='GET')await limit(sql,'workflow:'+user.id,30,60);
+   const result=await workflowRequest(sql,action,method,url,user,max=>readBody(req,max),fail);
+   if(result){if(method!=='GET')await flushDispatch(sql,telegramSend);return reply(result);}
+  }
+  if(action==='trip-document'&&method==='GET'){
+   const id=uid(url.searchParams.get('id'));
+   const rows=await sql`SELECT r.data->>'photo' photo FROM trip_records r JOIN bookings b ON b.id=r.booking_id JOIN listings c ON c.id=b.cargo_id JOIN listings t ON t.id=b.truck_id WHERE r.id=${id} AND r.kind='document' AND ${user.id} IN(c.owner_id,t.owner_id)`;
+   if(!rows.length)fail(404,'Hujjat topilmadi.');return reply(rows[0]);
+  }
+  if(action==='partner-invite'&&method==='POST'){
+   const b=z.object({partner:z.uuid(),listing:z.uuid()}).parse(await readBody(req));await limit(sql,'invite:'+user.id,10,3600);
+   const rows=await sql`INSERT INTO trip_notifications(recipient_id,listing_id,kind) SELECT ${b.partner},l.id,'question' FROM listings l WHERE l.id=${b.listing} AND l.owner_id=${user.id} AND l.status='active' AND l.expires_at>now() AND EXISTS(SELECT 1 FROM logistics_assets a WHERE a.owner_id=${user.id} AND a.kind='partner' AND a.data->>'user_id'=${b.partner}) RETURNING id`;
+   if(!rows.length)fail(404,'Faol e’lon yoki saqlangan hamkor topilmadi.');await flushDispatch(sql,telegramSend,{listing:b.listing});return reply({ok:true});
+  }
   if(action==='routes'&&method==='POST'){
    const {points}=z.object({points:z.array(pointSchema).min(2).max(32)}).parse(await readBody(req));
    await limit(sql,'routes:'+user.id,30,60);
@@ -506,21 +533,29 @@ export async function handler(req:IncomingMessage & {body?:unknown},res:ServerRe
   if(action==='mine'&&method==='GET'){
    const rows=await sql`SELECT l.*,u.name owner_name,u.role owner_role,u.verified FROM listings l JOIN users u ON u.id=l.owner_id WHERE l.owner_id=${user.id} ORDER BY l.created_at DESC LIMIT 200`;return reply({items:rows.map(ownListing)});
   }
-  if(action==='listings'&&method==='POST'){
+  if(action==='listings'&&method==='POST'||action==='listing-replace'&&method==='PATCH'){
      if(!user.phone_verified||!user.onboarding_complete)fail(400,'Avval Telegram orqali telefonni tasdiqlab, profilingizni yakunlang.');
-     const payload=await readBody(req,1_500_000),b=listingSchema.parse(payload);
+     const payload=await readBody(req,2_700_000),b=listingSchema.parse(payload);
      const {handling,private_handling}=z.object({handling:handlingSchema.default({}),private_handling:privateHandlingSchema.default({})}).parse(payload);
    if(b.kind==='truck'&&user.role==='shipper'||b.kind==='cargo'&&user.role==='driver')fail(403,'Profil rolini moslang: yuk egasi yuk, haydovchi transport, dispetcher ikkalasini joylaydi.');
-   const existing=await sql`SELECT * FROM listings WHERE id=${b.id}`;if(existing.length){if(existing[0].owner_id!==user.id)fail(409,'E’lon identifikatori band.');return reply({item:listing(existing[0])});}
+   const existing=await sql`SELECT * FROM listings WHERE id=${b.id}`;if(action==='listings'&&existing.length){if(existing[0].owner_id!==user.id)fail(409,'E’lon identifikatori band.');return reply({item:listing(existing[0])});}
+   if(b.stops?.some(s=>s.confirmed===false))fail(400,'Manzillarni xaritada tasdiqlang.');
    const when=new Date(b.departure).getTime();if(when<Date.now()-3600000||when>Date.now()+30*86400000)fail(400,'Jo‘nash vaqti hozirdan keyingi 30 kun ichida bo‘lsin.');
     if(handling.pickup_until&&Date.parse(handling.pickup_until)<when)fail(400,'Ortish oynasining oxiri jo‘nash vaqtidan oldin bo‘lmasin.');
     if(handling.drop_from&&Date.parse(handling.drop_from)<when)fail(400,'Tushirish vaqti jo‘nash vaqtidan oldin bo‘lmasin.');
     if(!b.route_geometry)fail(400,'Avtomobil marshrutini hisoblang va qayta yuboring.');
     const r=(()=>{try{return roadRoute(b.route_geometry,listingRoutePoints(b));}catch(error){return fail(400,error instanceof Error?error.message:'Marshrut noto‘g‘ri.');}})();
     const {route_token}=z.object({route_token:z.string().max(2000).optional()}).parse(payload);
-    if(route_token)r.distance_km=verifyRoad(route_token,r.route,listingRoutePoints(b),user.id);
+    if(!route_token)fail(400,'Marshrutni qayta hisoblang.');
+    r.distance_km=verifyRoad(route_token!,r.route,listingRoutePoints(b),user.id);
+    const photos=z.object({photos:z.array(photoSchema).max(3).default([])}).parse(payload).photos;
     const expiry=new Date(when+48*3600000).toISOString();
-   const rows=await sql`INSERT INTO listings(id,owner_id,kind,title,origin,destination,pickup,dropoff,position,stops,route_guides,cargo_lots,route,route_kind,distance_km,weight,volume,length,free_weight,free_volume,free_length,body,vehicle,payment,payment_term,price,departure,expires_at,dogruz,urgent,description,plate,loading,temp_min,temp_max,handling,private_handling) VALUES(${b.id},${user.id},${b.kind},${b.title},${b.origin},${b.destination},${JSON.stringify(b.pickup)}::jsonb,${JSON.stringify(b.dropoff)}::jsonb,${JSON.stringify(b.pickup)}::jsonb,${JSON.stringify(b.stops||[{label:b.origin,point:b.pickup,note:''},{label:b.destination,point:b.dropoff,note:''}])}::jsonb,${JSON.stringify(b.route_guides||[])}::jsonb,${JSON.stringify(b.kind==='cargo'?listingLots(b):[])}::jsonb,${JSON.stringify(r.route)}::jsonb,${r.route_kind},${r.distance_km},${b.weight},${b.volume},${b.length},${b.weight},${b.volume},${b.length},${b.body},${b.vehicle},${b.payment},${b.payment_term},${b.price},${b.departure},${expiry},${b.dogruz},${b.urgent},${b.description},${b.plate},${b.loading},${b.temp_min},${b.temp_max},${JSON.stringify(handling)}::jsonb,${JSON.stringify(private_handling)}::jsonb) ON CONFLICT(id) DO NOTHING RETURNING *`;
+    if(action==='listing-replace'){
+     const revision=z.object({revision:z.number().int().min(0)}).parse(payload).revision;
+     const rows=await sql`SELECT replace_logistics_listing(${b.id},${user.id},${revision},${JSON.stringify({...b,route:r.route,route_kind:'road',distance_km:r.distance_km,handling,private_handling,photos})}::jsonb) item`;
+     return reply({item:ownListing(rows[0].item as Record<string,unknown>)});
+    }
+   const rows=await sql`INSERT INTO listings(id,owner_id,kind,title,origin,destination,pickup,dropoff,position,stops,route_guides,cargo_lots,route,route_kind,distance_km,weight,volume,length,free_weight,free_volume,free_length,body,vehicle,payment,payment_term,price,departure,expires_at,dogruz,urgent,description,plate,loading,temp_min,temp_max,handling,private_handling,photos) VALUES(${b.id},${user.id},${b.kind},${b.title},${b.origin},${b.destination},${JSON.stringify(b.pickup)}::jsonb,${JSON.stringify(b.dropoff)}::jsonb,${JSON.stringify(b.pickup)}::jsonb,${JSON.stringify(b.stops||[{label:b.origin,point:b.pickup,note:''},{label:b.destination,point:b.dropoff,note:''}])}::jsonb,${JSON.stringify(b.route_guides||[])}::jsonb,${JSON.stringify(b.kind==='cargo'?listingLots(b):[])}::jsonb,${JSON.stringify(r.route)}::jsonb,${r.route_kind},${r.distance_km},${b.weight},${b.volume},${b.length},${b.weight},${b.volume},${b.length},${b.body},${b.vehicle},${b.payment},${b.payment_term},${b.price},${b.departure},${expiry},${b.dogruz},${b.urgent},${b.description},${b.plate},${b.loading},${b.temp_min},${b.temp_max},${JSON.stringify(handling)}::jsonb,${JSON.stringify(private_handling)}::jsonb,${JSON.stringify(photos)}::jsonb) ON CONFLICT(id) DO NOTHING RETURNING *`;
     if(!rows.length)fail(409,'E’lon allaqachon yozilgan. Ro‘yxatni yangilang.');
     await flushDispatch(sql,telegramSend,{listing:b.id});
     return reply({item:ownListing(rows[0])},201);
@@ -532,7 +567,7 @@ export async function handler(req:IncomingMessage & {body?:unknown},res:ServerRe
    const rows=await sql`SELECT u.phone,u.name FROM listings l JOIN users u ON u.id=l.owner_id
     WHERE l.id=${id} AND NOT u.suspended AND (l.owner_id=${user.id} OR EXISTS(
      SELECT 1 FROM bookings b JOIN listings c ON c.id=b.cargo_id JOIN listings t ON t.id=b.truck_id
-     WHERE b.status IN ('accepted','loaded') AND l.id IN(c.id,t.id) AND ${user.id} IN(c.owner_id,t.owner_id)))`;
+     WHERE b.status IN ('accepted','loaded','delivered') AND l.id IN(c.id,t.id) AND ${user.id} IN(c.owner_id,t.owner_id)))`;
    if(!rows.length)fail(403,'Telefon raqami reys tasdiqlangach ochiladi. Avval taklif yuboring.');
    return reply(rows[0]);
   }
@@ -548,8 +583,28 @@ export async function handler(req:IncomingMessage & {body?:unknown},res:ServerRe
      ))`;
    return reply({location:rows[0]??null});
   }
+  if(action==='relevant'&&method==='GET'){
+   const id=uid(url.searchParams.get('id')),radius=z.coerce.number().min(1).max(100).parse(url.searchParams.get('radius')||15);
+   const source=await sql`SELECT id,kind FROM listings WHERE id=${id} AND owner_id=${user.id} AND status='active' AND expires_at>now()`;
+   if(!source.length)fail(404,'O‘zingizning faol e’loningizni tanlang.');
+   const rows=await sql`SELECT to_jsonb(c)||jsonb_build_object('owner_name',cu.name,'owner_role',cu.role,'verified',cu.verified) cargo,
+    to_jsonb(t)||jsonb_build_object('owner_name',tu.name,'owner_role',tu.role,'verified',tu.verified) truck
+    FROM listings c JOIN listings t ON c.kind='cargo' AND t.kind='truck'
+    JOIN users cu ON cu.id=c.owner_id JOIN users tu ON tu.id=t.owner_id
+    WHERE (c.id=${id} OR t.id=${id}) AND c.owner_id<>t.owner_id AND NOT cu.suspended AND NOT tu.suspended
+    AND c.status='active' AND t.status='active' AND c.expires_at>now() AND t.expires_at>now() AND c.body=t.body
+    AND c.departure<=coalesce((t.handling->>'pickup_until')::timestamptz,t.departure+interval '24 hours')
+    AND t.departure<=coalesce((c.handling->>'pickup_until')::timestamptz,c.departure+interval '24 hours')
+    AND ST_DWithin(c.pickup_geom::geography,t.route_geom::geography,${radius*1000})
+    AND ST_DWithin(c.dropoff_geom::geography,t.route_geom::geography,${radius*1000})
+    AND NOT EXISTS(SELECT 1 FROM bookings b JOIN listings other ON other.id=b.cargo_id WHERE b.truck_id=t.id AND b.status IN('accepted','loaded') AND (NOT t.dogruz OR NOT c.dogruz OR NOT other.dogruz))
+    AND cargo_route_compatible(c.id,t.id) AND route_capacity_available(c.id,t.id)
+    ORDER BY c.created_at DESC,t.created_at DESC LIMIT 100`;
+   const items=rows.flatMap(row=>{const c=listing(row.cargo as Record<string,unknown>),t=listing(row.truck as Record<string,unknown>),match=matchCargo(t,c,radius,true);if(!match)return [];const item=source[0].kind==='cargo'?t:c;return [{item:{...item,position:item.pickup,gps_at:undefined,plate:'',route:[]},detour:match.detour,reason:'Yo‘nalish, vaqt, kuzov va kerakli segmentdagi sig‘im mos'}];});
+   return reply({items});
+  }
   if(action==='matches'&&method==='GET'){
-   const id=uid(url.searchParams.get('id'));const ts=await sql`SELECT * FROM listings WHERE id=${id} AND kind='truck' AND status='active' AND expires_at>now() AND EXISTS(SELECT 1 FROM users WHERE users.id=listings.owner_id AND NOT suspended)`;if(!ts.length)fail(404,'Reys topilmadi.');const truck=listing(ts[0]);
+   const id=uid(url.searchParams.get('id'));const ts=await sql`SELECT * FROM listings WHERE id=${id} AND kind='truck' AND (status='active' AND expires_at>now() OR EXISTS(SELECT 1 FROM bookings live WHERE live.truck_id=listings.id AND live.status IN('accepted','loaded'))) AND EXISTS(SELECT 1 FROM users WHERE users.id=listings.owner_id AND NOT suspended)`;if(!ts.length)fail(404,'Reys topilmadi.');const truck=listing(ts[0]);
    const rows=await sql`
     WITH truck AS MATERIALIZED (
      SELECT id,owner_id,weight,volume,length,body,loading,payment,dogruz,departure,route_geom,handling FROM listings WHERE id=${id}
@@ -558,13 +613,13 @@ export async function handler(req:IncomingMessage & {body?:unknown},res:ServerRe
     ), candidates AS MATERIALIZED (
      SELECT c.id FROM listings c CROSS JOIN truck t JOIN users u ON u.id=c.owner_id
      WHERE c.kind='cargo' AND c.status='active' AND c.expires_at>now() AND NOT u.suspended AND c.owner_id<>t.owner_id
-      AND c.dogruz AND t.dogruz AND c.body=t.body
+      AND c.body=t.body
       AND (c.loading=t.loading OR c.handling @> '{"flexible_loading":true}')
       AND (c.payment=t.payment OR c.handling @> '{"flexible_payment":true}' OR t.handling @> '{"flexible_payment":true}')
       AND c.departure<=coalesce((t.handling->>'pickup_until')::timestamptz,t.departure+interval '24 hours')
       AND t.departure<=coalesce((c.handling->>'pickup_until')::timestamptz,c.departure+interval '24 hours')
       AND NOT EXISTS(SELECT 1 FROM bookings r JOIN listings other ON other.id=r.cargo_id
-       WHERE r.truck_id=t.id AND r.status IN ('accepted','loaded') AND NOT other.dogruz)
+       WHERE r.truck_id=t.id AND r.status IN ('accepted','loaded') AND (NOT t.dogruz OR NOT c.dogruz OR NOT other.dogruz))
       AND ST_DWithin(c.pickup_geom::geography,t.route_geom::geography,15000)
       AND ST_DWithin(c.dropoff_geom::geography,t.route_geom::geography,15000)
     )
@@ -615,7 +670,7 @@ export async function handler(req:IncomingMessage & {body?:unknown},res:ServerRe
    const rows=await sql`UPDATE listings SET position=${JSON.stringify(b.point)}::jsonb,gps_at=${b.recorded_at},updated_at=now() WHERE id=${b.id} AND owner_id=${user.id} AND kind='truck' AND status='active' AND expires_at>now() AND EXISTS(SELECT 1 FROM users WHERE id=${user.id} AND tracking_trip=${b.id}) AND (gps_at IS NULL OR gps_at<${b.recorded_at}::timestamptz) RETURNING id`;return reply({ok:true,updated:!!rows.length});
   }
   if(action==='tracking'&&method==='POST'){
-   const b=z.object({id:z.uuid().nullable()}).parse(await readBody(req));if(b.id){const rows=await sql`SELECT id FROM listings WHERE id=${b.id} AND owner_id=${user.id} AND kind='truck' AND status='active' AND expires_at>now()`;if(!rows.length)fail(404,'Faol reys topilmadi.');}
+   const b=z.object({id:z.uuid().nullable()}).parse(await readBody(req));if(b.id){const rows=await sql`SELECT id FROM listings WHERE id=${b.id} AND owner_id=${user.id} AND kind='truck' AND (status='active' AND expires_at>now() OR EXISTS(SELECT 1 FROM bookings live WHERE live.truck_id=listings.id AND live.status IN('accepted','loaded')))`;if(!rows.length)fail(404,'Faol reys topilmadi.');}
    await sql`UPDATE users SET tracking_trip=${b.id} WHERE id=${user.id}`;return reply({ok:true});
   }
   if(action==='reviews'&&method==='POST'){
@@ -630,7 +685,7 @@ export async function handler(req:IncomingMessage & {body?:unknown},res:ServerRe
   if(e instanceof HttpError)return reply({error:e.message,...(e.code?{code:e.code}:{})},e.status);
   if(e instanceof z.ZodError)return reply({error:e.issues.map(i=>`${i.path.join('.')}: ${i.message}`).join('; ')},400);
   if(e instanceof SyntaxError)return reply({error:'JSON formati noto‘g‘ri.'},400);
-  const msg=e instanceof Error?e.message:'';const known:Record<string,string>={QUOTE_EXPIRED:'Taklif muddati tugagan. Yangi narx va vaqt yuboring.',PHOTO_LIMIT:'Bu reys uchun rasm limiti to‘ldi.',CAPACITY:'Tanlangan yo‘l segmentida mashina sig‘imi yetarli emas.',ROUTE:'Bekatlar mashina yo‘nalishiga yoki ularning ketma-ketligiga mos emas.',DEPARTURE:'Yuk va mashina jo‘nash vaqtlari 24 soatdan ko‘p farq qiladi.',FORBIDDEN:'Bu amal uchun ruxsat yo‘q.',CONFLICT:'Holat o‘zgargan. Ma’lumotlarni yangilang.',UNAVAILABLE:'E’lon band, yopilgan yoki muddati tugagan.',NOT_FOUND:'Ma’lumot topilmadi.',INCOMPATIBLE:'Kuzov, yuklash usuli, harorat yoki to‘lov shakli mos emas.',ACTIVE_BOOKING:'Avval faol buyurtmalarni yakunlang yoki bekor qiling.'};
+  const msg=e instanceof Error?e.message:'';const known:Record<string,string>={LOTS_INCOMPLETE:'Avval barcha yuk partiyalarining topshirilishini qayd eting.',QUOTE_EXPIRED:'Taklif muddati tugagan. Yangi narx va vaqt yuboring.',PHOTO_LIMIT:'Bu reys uchun rasm limiti to‘ldi.',CAPACITY:'Tanlangan yo‘l segmentida mashina sig‘imi yetarli emas.',ROUTE:'Bekatlar mashina yo‘nalishiga yoki ularning ketma-ketligiga mos emas.',DEPARTURE:'Yuk va mashina jo‘nash vaqtlari 24 soatdan ko‘p farq qiladi.',FORBIDDEN:'Bu amal uchun ruxsat yo‘q.',CONFLICT:'Holat o‘zgargan. Ma’lumotlarni yangilang.',UNAVAILABLE:'E’lon band, yopilgan yoki muddati tugagan.',NOT_FOUND:'Ma’lumot topilmadi.',INCOMPATIBLE:'Kuzov, yuklash usuli, harorat yoki to‘lov shakli mos emas.',ACTIVE_BOOKING:'Avval faol buyurtmalarni yakunlang yoki bekor qiling.'};
   const dbCode=String((e as {code?:string}).code||'');
   const key=dbCode==='P0001'&&Object.hasOwn(known,msg.trim())?msg.trim():undefined;
   if(key)return reply({error:known[key]},409);

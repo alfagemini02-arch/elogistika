@@ -87,8 +87,8 @@ afterEach(async()=>{if(root){await act(async()=>root.unmount());root=null}localS
 
 test('all listing steps work, later payment fields do not block details, and double submit sends once',async()=>{
  let finish,created=0,createdItem;
- requestImpl=async()=>new Promise(resolve=>{finish=resolve});
- localStorage.setItem('elogistika-draft-'+user.id,JSON.stringify({draft:{title:'MAN sinov',payment_term:'',price:'12345'}}));
+ requestImpl=async action=>action==='assets'?{items:[]}:new Promise(resolve=>{finish=resolve});
+ localStorage.setItem('elogistika-draft-'+user.id,JSON.stringify({draft:{title:'MAN sinov',weight:'20',volume:'86',length:'13.6',payment_term:'',price:'12345'},stops:[{label:'Toshkent',point:cities.Toshkent,note:'',confirmed:true},{label:'Samarqand',point:cities.Samarqand,note:'',confirmed:true}]}));
  await render(React.createElement(ListingForm,{user,demo:false,onCreated:item=>{created++;createdItem=item;}}));await settle();
  assert.equal(requestCalls.filter(call=>call.action==='routes').length,1,'road is requested through the authenticated OSRM proxy');
  await submit();assert.ok(document.querySelector('.form-grid.three'));
@@ -110,9 +110,9 @@ test('changing a stop builds a road, preserves its bends and anchors markers',as
  const ready=[];
  function Editor(){const [stops,setStops]=React.useState([{label:'Toshkent',point:cities.Toshkent,note:''},{label:'Samarqand',point:cities.Samarqand,note:''}]);return React.createElement(RouteEditor,{stops,onChange:setStops,guides:[],onGuidesChange:()=>{},onReadyChange:value=>ready.push(value)})}
  await render(React.createElement(Editor));await settle();
- assert.ok(document.body.textContent.includes('avtomobil yo‘li'));assert.equal(requestCalls.length,1);assert.equal(activeRoads().length,1);
+ assert.ok(document.body.textContent.includes('avtomobil yo‘li'));assert.equal(requestCalls.filter(c=>c.action==='routes').length,1);assert.equal(activeRoads().length,1);
  await input(document.querySelector('select'),'Buxoro');assert.equal(activeRoads().length,0,'old road is removed before the next response');await settle();
- assert.equal(requestCalls.length,2);assert.equal(ready.at(-1),routeKey([cities.Buxoro,cities.Samarqand]));
+ assert.equal(requestCalls.filter(c=>c.action==='routes').length,2);assert.equal(ready.at(-1),routeKey([cities.Buxoro,cities.Samarqand]));
  assert.equal(activeRoads().length,1);const [line]=activeRoads();
  assert.equal(line.options.geometry.coordinates.length,3);assert.deepEqual(line.options.style.stroke,[{color:'#0967d8',width:7,opacity:1}]);
  const marker=renderedEntities.find(e=>e.options?.coordinates&&e.element);
@@ -121,7 +121,7 @@ test('changing a stop builds a road, preserves its bends and anchors markers',as
 test('a pending route allows form progress while the final publish still requires geometry',async()=>{
  requestImpl=async()=>{throw new Error('must not publish before geometry is ready')};
  roadImpl=async()=>new Promise(()=>{});
- localStorage.setItem('elogistika-draft-'+user.id,JSON.stringify({draft:{title:'API siz yo‘nalish'}}));
+ localStorage.setItem('elogistika-draft-'+user.id,JSON.stringify({draft:{title:'API siz yo‘nalish',weight:'20',volume:'86',length:'13.6'},stops:[{label:'Toshkent',point:cities.Toshkent,note:'',confirmed:true},{label:'Samarqand',point:cities.Samarqand,note:'',confirmed:true}]}));
  await render(React.createElement(ListingForm,{user,demo:false,onCreated:()=>{}}));
  await submit();assert.ok(document.querySelector('.form-grid.three'));
  await submit();await settle();assert.ok(document.querySelector('.route-summary'));
@@ -160,7 +160,8 @@ test('alternatives, guide clicks and dragging always leave a single current road
  roadImpl=async(key,points)=>{
   const first=await defaultRoad(key,points);
   return [first,{...first,route_id:'road-2',route:[points[0],[points[0][0]+.02,points[0][1]-.02],...points.slice(1)]}];
- function Editor(){
+  };
+  function Editor(){
   const [stops,setStops]=React.useState([{label:'Toshkent',point:cities.Toshkent,note:''},{label:'Samarqand',point:cities.Samarqand,note:''}]);
   const [guides,setGuides]=React.useState([]);
   return React.createElement(RouteEditor,{stops,onChange:setStops,guides,onGuidesChange:setGuides});

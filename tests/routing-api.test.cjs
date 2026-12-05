@@ -42,7 +42,11 @@ after(()=>{global.fetch=savedFetch;for(const key of ['DATABASE_URL','APP_URL','R
 test('listing creation stores the client road geometry without replacing it or calling a Router API',async()=>{
  let fetchCalls=0;global.fetch=async()=>{fetchCalls++;throw new Error('Router API must not be called')};queries.length=0;
  const geometry=[points[0],[65.5,40.1],points[1],[66.5,40.2],points[2]];
- const result=await request('listings','POST',{...listingBody,route_geometry:geometry,distance_km:1});
+ process.env.ROUTING_BASE_URL='https://routing.test/publish';
+ global.fetch=async()=>new Response(JSON.stringify({code:'Ok',routes:[{distance:190000,geometry:{coordinates:geometry}}]}));
+ const signed=await request('routes','POST',{points});assert.equal(signed.status,200);
+ global.fetch=async()=>{fetchCalls++;throw new Error('Publishing must use the signed route')};
+ const result=await request('listings','POST',{...listingBody,route_geometry:geometry,route_token:signed.body.routes[0].route_token,distance_km:1});
  assert.equal(result.status,201);assert.equal(result.body.item.route_kind,'road');assert.deepEqual(result.body.item.route,geometry);assert.ok(result.body.item.distance_km>100);assert.equal(fetchCalls,0);
  assert.equal(queries.some(query=>query.includes('INSERT INTO listings')),true);
 });
@@ -89,7 +93,10 @@ test('missing listing schema is logged with a stable migration error code',async
  const savedError=console.error,logs=[];console.error=(...args)=>logs.push(args);
  listingFailure=Object.assign(new Error('column "private_handling" of relation "listings" does not exist'),{code:'42703'});
  try{
-  const result=await request('listings','POST',{...listingBody,route_geometry:points});
+  process.env.ROUTING_BASE_URL='https://routing.test/schema';
+  global.fetch=async()=>new Response(JSON.stringify({code:'Ok',routes:[{distance:175000,geometry:{coordinates:points}}]}));
+  const signed=await request('routes','POST',{points});
+  const result=await request('listings','POST',{...listingBody,route_geometry:points,route_token:signed.body.routes[0].route_token});
   assert.equal(result.status,503);assert.equal(result.body.code,'DATABASE_SCHEMA_OUTDATED');
   assert.equal(logs[0][1].code,'42703');assert.match(logs[0][1].message,/private_handling/);
   assert.doesNotMatch(result.body.error,/private_handling/);

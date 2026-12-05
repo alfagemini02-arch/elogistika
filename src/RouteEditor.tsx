@@ -1,3 +1,4 @@
+import { mapPointLabel, type Asset } from './workflow';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Check, LocateFixed, MapPin, Plus, Route, Search, Trash2, Waypoints, Minus, Maximize2 } from 'lucide-react';
 import { api } from './client';
@@ -47,6 +48,8 @@ export default function RouteEditor({stops,onChange,guides,onGuidesChange,demo=f
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;searchRequest.current?.abort();};},[]);
  useEffect(()=>{searchRequest.current?.abort();setBusy(false);setResults([]);},[selectionKey,query]);
 
+ const [addresses,setAddresses]=useState<Asset[]>([]);
+ useEffect(()=>{if(!demo)void api<{items:Asset[]}>('assets').then(r=>setAddresses(r.items.filter(a=>a.kind==='address'))).catch(()=>{});},[demo]);
  function choose(point:Point,label?:string,index=latest.current.active){
   if(!pointSchema.safeParse(point).success){setError('Tanlangan nuqta xizmat hududidan tashqarida.');return;}
   const current=latest.current;
@@ -59,15 +62,18 @@ export default function RouteEditor({stops,onChange,guides,onGuidesChange,demo=f
    if(routePoints.slice(1).some((candidate,i)=>distance(routePoints[i],candidate)<.05)){setError('Yo‘nalish nuqtasini qo‘shni nuqtadan kamida 50 metr uzoqroq belgilang.');return;}
    latest.current.guides=next;latest.current.editingGuide=null;current.onGuidesChange(next);setEditingGuide(null);setError('');return;
   }
-  const next=current.stops.map((stop,i)=>i===index?{...stop,point,label:label||stop.label}:stop);
+  const next=current.stops.map((stop,i)=>i===index?{...stop,point,label:label||mapPointLabel(point),confirmed:true}:stop);
   latest.current.stops=next;current.onChange(next);setError('');
-  if(index===0&&current.stops.length===2){latest.current.active=1;setActive(1);}
+  setQuery(label||mapPointLabel(point));
+  if(!label&&!demo){const selectedStop=next[index];void api<{items:Stop[]}>('geocode','GET',undefined,{q:point.join(',')}).then(r=>{
+   if(!mounted.current||latest.current.stops[index]!==selectedStop||!r.items[0])return;
+   const resolved=latest.current.stops.map((s,i)=>i===index?{...s,label:r.items[0].label}:s);latest.current.stops=resolved;latest.current.onChange(resolved);setQuery(r.items[0].label);
+  }).catch(()=>{});}
  }
  function dragStop(index:number,point:Point){
   lastDrag.current=Date.now();
   if(!pointSchema.safeParse(point).success){setError('Nuqta xizmat hududidan tashqarida.');setRouteAttempt(value=>value+1);return;}
-  const next=latest.current.stops.map((stop,i)=>i===index?{...stop,point}:stop);
-  latest.current.stops=next;latest.current.onChange(next);setActive(index);
+  latest.current.mode='stops';choose(point,undefined,index);setActive(index);
  }
  function dragGuide(index:number,point:Point){
   lastDrag.current=Date.now();
@@ -80,12 +86,12 @@ export default function RouteEditor({stops,onChange,guides,onGuidesChange,demo=f
   selectedRouteId.current=route.route_id;
   setRouteResult({...currentResult,selected:route});readyCallback.current?.(pointKey,route);
  }
- function focusStop(index:number){setMode('stops');setEditingGuide(null);setActive(index);map.current?.update({location:{center:latest.current.stops[index].point,zoom:13,duration:350}});}
+ function focusStop(index:number){setMode('stops');setEditingGuide(null);setActive(index);setQuery(latest.current.stops[index].label);map.current?.update({location:{center:latest.current.stops[index].point,zoom:13,duration:350}});}
  function insertAfter(index:number){
   if(stops.length>=12)return;
   const before=stops[index],after=stops[index+1];if(!before||!after)return;
   const point=before.point;
-  onChange([...stops.slice(0,index+1),{label:'Oraliq bekat',point,note:''},...stops.slice(index+1)]);
+  onChange([...stops.slice(0,index+1),{label:'',point,note:'',confirmed:false},...stops.slice(index+1)]);
   setMode('stops');setEditingGuide(null);setActive(index+1);map.current?.update({location:{center:point,zoom:10,duration:350}});
  }
  function move(index:number,delta:number){const next=[...stops];[next[index],next[index+delta]]=[next[index+delta],next[index]];onChange(next);setMode('stops');setEditingGuide(null);setActive(index+delta);}
@@ -126,7 +132,7 @@ export default function RouteEditor({stops,onChange,guides,onGuidesChange,demo=f
   let alive=true;const controller=new AbortController();
   setRouteResult(null);setRouting(true);setError('');readyCallback.current?.(null);
   const points=routePointsFromStops(stops,guides);
-  if(points.slice(1).some((point,i)=>distance(points[i],point)<.05)){
+  if(stops.some(stop=>stop.confirmed===false)||points.slice(1).some((point,i)=>distance(points[i],point)<.05)){
    setRouting(false);setError('Yangi bekatni xaritadan yoki shahar ro‘yxatidan tanlang.');
    return;
   }
@@ -142,7 +148,7 @@ export default function RouteEditor({stops,onChange,guides,onGuidesChange,demo=f
    .finally(()=>{if(alive&&currentKey.current===pointKey&&currentAttempt.current===routeAttempt)setRouting(false);});
   },350);
   return()=>{alive=false;clearTimeout(timer);controller.abort();};
- },[pointKey,routeAttempt]);
+ },[pointKey,routeAttempt,stops.map(s=>s.confirmed!==false).join()]);
  useEffect(()=>{if(active>=stops.length)setActive(Math.max(0,stops.length-1));if(guideSegment>=stops.length-1)setGuideSegment(Math.max(0,stops.length-2));},[stops.length]);
  useLayoutEffect(()=>{
   if(!ready||!map.current||!sdk.current)return;
@@ -202,13 +208,13 @@ export default function RouteEditor({stops,onChange,guides,onGuidesChange,demo=f
   {mode==='stops'?<>
    <div className="route-stop-list">{stops.map((stop,index)=><Fragment key={index}>
     <div className={index===active?'route-stop active':'route-stop'}>
-     <button type="button" className="route-stop-number" onClick={()=>focusStop(index)} aria-label={String(index+1)+'-bekatni xaritada ko‘rsatish'}>{index+1}</button>
-     <div className="route-stop-copy"><label className="route-stop-caption" htmlFor={'route-stop-'+index}>{index===0?'Qayerdan':index===stops.length-1?'Qayerga':'Oraliq bekat'}<span>{index===0?'Yuk olish':index===stops.length-1?'Yetkazish':String(index+1)+'-bekat'}</span></label><input id={'route-stop-'+index} aria-label={'Bekat '+String(index+1)+' manzili'} required minLength={2} maxLength={100} value={stop.label} onFocus={()=>focusStop(index)} onChange={e=>onChange(stops.map((s,i)=>i===index?{...s,label:e.target.value}:s))}/><div className="route-stop-tools"><select aria-label={String(index+1)+'-bekat shahri'} value="" onFocus={()=>focusStop(index)} onChange={e=>{if(e.target.value){choose(cities[e.target.value],e.target.value,index);map.current?.update({location:{center:cities[e.target.value],zoom:12,duration:350}});}}}><option value="">Shaharni tanlash</option>{Object.keys(cities).map(city=><option key={city}>{city}</option>)}</select><button type="button" onClick={()=>focusStop(index)}><MapPin size={15}/> Xaritada</button></div></div>
+     <button type="button" className="route-stop-number" onClick={()=>focusStop(index)} aria-label={String(index+1)+'-bekatni xaritada ko‘rsatish'}>{index===0?'A':index===stops.length-1?'B':index}</button>
+     <div className="route-stop-copy"><label className="route-stop-caption" htmlFor={'route-stop-'+index}>{index===0?'Qayerdan':index===stops.length-1?'Qayerga':'Oraliq bekat'}<span>{index===0?'Yuk olish':index===stops.length-1?'Yetkazish':String(index+1)+'-bekat'}</span></label><input id={'route-stop-'+index} aria-label={'Bekat '+String(index+1)+' manzili'} required minLength={2} maxLength={100} value={stop.label} onFocus={()=>focusStop(index)} placeholder="Manzilni qidiring yoki xaritada belgilang" onChange={e=>{setQuery(e.target.value);onChange(stops.map((s,i)=>i===index?{...s,label:e.target.value,confirmed:false}:s));}} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();void search();}}}/><div className="route-stop-tools"><button type="button" disabled={busy||stop.label.length<2} onClick={()=>{focusStop(index);void search();}}>Manzilni qidirish</button><select aria-label={String(index+1)+'-bekat shahri'} value="" onFocus={()=>focusStop(index)} onChange={e=>{if(e.target.value){choose(cities[e.target.value],e.target.value,index);map.current?.update({location:{center:cities[e.target.value],zoom:12,duration:350}});}}}><option value="">Shaharni tanlash</option>{Object.keys(cities).map(city=><option key={city}>{city}</option>)}</select><button type="button" onClick={()=>focusStop(index)}><MapPin size={15}/> Xaritada</button></div></div>
      <div className="route-stop-actions"><button type="button" disabled={index===0} onClick={()=>move(index,-1)} aria-label="Bekatni yuqoriga"><ArrowUp/></button><button type="button" disabled={index===stops.length-1} onClick={()=>move(index,1)} aria-label="Bekatni pastga"><ArrowDown/></button>{stops.length>2&&<button type="button" className="danger" onClick={()=>remove(index)} aria-label="Bekatni olib tashlash"><Trash2/></button>}</div>
     </div>
     {index<stops.length-1&&<button type="button" className="route-insert" disabled={stops.length>=12} onClick={()=>insertAfter(index)}><Plus/> Oraliq bekat qo‘shish</button>}
    </Fragment>)}</div>
-   <p className="route-help"><MapPin/> {active===0?'A nuqtani belgilang. Keyingi bosish B manzilni belgilaydi.':'Tanlangan bekatni xaritada belgilang yoki markerini sudrang.'}</p>
+   <p className="route-help"><MapPin/> Tanlangan bekatni xaritada belgilang yoki qidiruv natijasini tanlang. Keyingi bekat uchun uning A/B tugmasini bosing.</p>
   </>:<div className="route-guide-panel">
    <div className="route-guide-head"><div><strong>Marshrutni kerakli yo‘ldan o‘tkazing</strong><p>Qaysi ikki bekat oralig‘ini o‘zgartirishni tanlang, so‘ng xaritada mashina o‘tishi kerak bo‘lgan yo‘l ustiga bosing.</p></div><button type="button" className="secondary small" onClick={()=>{setMode('stops');setEditingGuide(null);}}><Check/> Tayyor</button></div>
    <label className="field"><span>O‘zgartiriladigan yo‘l qismi</span><select value={guideSegment} onChange={e=>{setGuideSegment(Number(e.target.value));setEditingGuide(null);}}>{stops.slice(0,-1).map((_,index)=><option key={index} value={index}>{segmentLabel(index)}</option>)}</select></label>
@@ -216,12 +222,13 @@ export default function RouteEditor({stops,onChange,guides,onGuidesChange,demo=f
    {guides.length>1&&<button type="button" className="secondary small" onClick={reorderGuides}><Waypoints size={16}/> Nuqtalarni tartiblash</button>}
    {guides.length>0&&<div className="route-guide-list">{guides.map((guide,index)=><div className={index===editingGuide?'route-guide-item active':'route-guide-item'} key={`${guide.segment}-${index}`}><button type="button" onClick={()=>editGuide(index)}><i>{index+1}</i><span><strong>Yo‘nalish nuqtasi {index+1}</strong><small>{segmentLabel(guide.segment)}</small></span></button><div className="route-stop-actions"><button type="button" disabled={!guides.slice(0,index).some(item=>item.segment===guide.segment)} aria-label={`${index+1}-nuqtani oldinga olish`} onClick={()=>moveGuide(index,-1)}><ArrowUp size={16}/></button><button type="button" disabled={!guides.slice(index+1).some(item=>item.segment===guide.segment)} aria-label={`${index+1}-nuqtani keyinga surish`} onClick={()=>moveGuide(index,1)}><ArrowDown size={16}/></button></div><button type="button" className="danger" aria-label="Yo‘nalish nuqtasini o‘chirish" onClick={()=>removeGuide(index)}><Trash2/></button></div>)}</div>}
   </div>}
-  <div className="route-search"><label><Search/><input aria-label="Manzil qidirish" placeholder={mode==='guides'?'Yo‘l yoki joyni qidirish':'Shahar, ko‘cha yoki ombor'} value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();if(query.trim().length>=2)void search();}}}/></label><button type="button" className="secondary" disabled={busy||query.trim().length<2} onClick={()=>void search()}>{busy?'Qidirilmoqda':'Qidirish'}</button><button type="button" className="secondary" onClick={locate}><LocateFixed/> Mening joyim</button></div>
+  <div className="route-search">{mode==='guides'&&<label><Search/><input aria-label="Manzil qidirish" placeholder={mode==='guides'?'Yo‘l yoki joyni qidirish':'Shahar, ko‘cha yoki ombor'} value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();if(query.trim().length>=2)void search();}}}/></label>}{mode==='guides'&&<button type="button" className="secondary" disabled={busy||query.trim().length<2} onClick={()=>void search()}>{busy?'Qidirilmoqda':'Qidirish'}</button>}<button type="button" className="secondary" onClick={locate}><LocateFixed/> Mening joyim</button></div>
   {results.length>0&&<div className="address-results">{results.map((result,index)=><button type="button" className="address-result" key={index} onClick={()=>{choose(result.point,result.label);setResults([]);map.current?.update({location:{center:result.point,zoom:15,duration:350}});}}><MapPin/>{result.label}</button>)}</div>}
   <div className={`route-picker-wrap ${mode==='guides'?'guide-mode':''}`}><div className="route-picker-map" ref={root} aria-label="Bekat va yo‘nalishlarni tanlash xaritasi"/>
    {ready&&<div className="route-map-controls"><button type="button" aria-label="Yaqinlashtirish" onClick={()=>zoom(1)}><Plus/></button><button type="button" aria-label="Uzoqlashtirish" onClick={()=>zoom(-1)}><Minus/></button><button type="button" aria-label="Barcha bekatlarni ko‘rsatish" onClick={()=>map.current?.update({location:{bounds:routeBounds(routePointsFromStops(stops,guides)),duration:350}})}><Maximize2/></button></div>}
    {!ready&&<div className="route-map-state" role="status">{mapError||"Xarita yuklanmoqda…"}{mapError&&<button type="button" className="secondary" onClick={()=>setMapAttempt(value=>value+1)}>Xaritani qayta yuklash</button>}</div>}{mode==='guides'&&<div className="route-map-instruction"><Waypoints/> Kerakli yo‘l ustiga bosing</div>}</div>
-  {mode==='stops'&&<label className="field"><span>Darvoza va mo‘ljal</span><input maxLength={300} placeholder="Masalan, 2-darvoza, ombor yonida" value={stops[active]?.note||''} onChange={e=>onChange(stops.map((s,i)=>i===active?{...s,note:e.target.value}:s))}/></label>}
+  {mode==='stops'&&<label className="field"><span>Darvoza va mo‘ljal · faqat kelishuvdagi hamkorga</span><input maxLength={300} placeholder="Masalan, 2-darvoza, ombor yonida" value={stops[active]?.note||''} onChange={e=>onChange(stops.map((s,i)=>i===active?{...s,note:e.target.value}:s))}/></label>}
+  {mode==='stops'&&<><div className="form-grid"><label className="field"><span>Qabul qiluvchi / ombor mas’uli (maxfiy)</span><input maxLength={80} value={stops[active]?.receiver||''} onChange={e=>onChange(stops.map((s,i)=>i===active?{...s,receiver:e.target.value}:s))}/></label><label className="field"><span>Mas’ul telefoni (maxfiy)</span><input type="tel" maxLength={30} value={stops[active]?.receiver_phone||''} onChange={e=>onChange(stops.map((s,i)=>i===active?{...s,receiver_phone:e.target.value}:s))}/></label><label className="field"><span>Ombor ish vaqti (maxfiy)</span><input maxLength={100} value={stops[active]?.hours||''} onChange={e=>onChange(stops.map((s,i)=>i===active?{...s,hours:e.target.value}:s))}/></label></div><div className="dispatch-actions"><select aria-label="Saqlangan omborni tanlash" value="" onChange={e=>{const a=addresses.find(a=>a.id===e.target.value);if(a?.kind==='address'){onChange(stops.map((s,i)=>i===active?{...a.data.stop,confirmed:true}:s));setQuery(a.data.stop.label);}}}><option value="">Saqlangan omborlar</option>{addresses.map(a=><option key={a.id} value={a.id}>{a.data.title}</option>)}</select><button type="button" className="secondary small" disabled={demo||stops[active]?.confirmed===false} onClick={()=>{const stop=stops[active];void api('assets','POST',{id:crypto.randomUUID(),kind:'address',data:{title:stop.label,stop,contact:[stop.receiver,stop.receiver_phone].filter(Boolean).join(' · '),hours:stop.hours||''}}).then(()=>{setError('');return api<{items:Asset[]}>('assets');}).then(r=>setAddresses(r.items.filter(a=>a.kind==='address'))).catch(e=>setError(e.message));}}>Omborni saqlash</button></div></>}
   {choices.length>0&&<div className="route-choices" aria-label="Marshrut variantlari">{choices.map((route,index)=><button type="button" key={route.route_id||index} className={preview===route?'active':''} aria-pressed={preview===route} onClick={()=>selectRoute(route)}><Route size={18}/><span><strong>{index+1}-yo‘l · {route.distance_km} km</strong><small>{route.duration_seconds?Math.ceil(route.duration_seconds/60)+' daqiqa · taxminiy':'Avtomobil yo‘li'}</small></span>{preview===route&&<Check size={18}/>}</button>)}</div>}
   <div className={preview?'route-result ready':'route-result'} role="status"><Route/><div><strong>{routing?'Yo‘l bo‘ylab marshrut hisoblanmoqda…':preview?String(preview.distance_km)+' km · avtomobil yo‘li':'Marshrut hisoblanmadi'}</strong><small>{preview?'Yuk mashinasi balandligi, og‘irligi va yo‘l cheklovlarini safar oldidan tekshiring.':routing?'Nuqtalarni o‘zgartirsangiz, marshrut yangilanadi.':'Nuqtalarni avtomobil yo‘liga yaqinroq belgilang va qayta urinib ko‘ring.'}</small></div><button type="button" className="secondary small" disabled={routing} onClick={calculate}>Qayta hisoblash</button></div>
   {error&&<div className="form-error" role="alert">{error}</div>}

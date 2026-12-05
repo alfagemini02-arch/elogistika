@@ -11,7 +11,7 @@ const project=path.resolve(__dirname,'..');
 
 function compiledRuntime(){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'elogistika-runtime-'));
- const files=['api/handler.ts','src/domain.ts','src/dispatchServer.ts','src/roadRoute.ts','src/demo.ts','src/telegram.ts'];
+ const files=['api/handler.ts','src/domain.ts','src/dispatchServer.ts','src/workflow.ts','src/workflowServer.ts','src/roadRoute.ts','src/demo.ts','src/telegram.ts'];
  fs.writeFileSync(path.join(root,'package.json'),'{"type":"module"}');
  for(const relative of files){
   const source=fs.readFileSync(path.join(project,relative),'utf8');

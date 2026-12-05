@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ArrowRight, Bell, Camera, Check, ChevronDown, Clock3, FileCheck2, MapPin, MessageSquare, Phone, Route, Send, ShieldCheck, Truck, Wallet } from 'lucide-react';
+import { TripLedger } from './WorkspaceTools';
 import { api, ApiError, queueAction } from './client';
 import {
  bodies,cities,listingRoutePoints,listingStops,money,payments,prettyDate,project,states,tripUpdateKinds,vehicles,
  type Booking,type Handling,type Listing,type Preferences,type PrivateHandling,type QuoteInput,type TripCard,type TripUpdateKind,type User
 } from './domain';
 import { localDateInput } from './listingDraft';
-import { buildRoadRoute } from './yandexRoute';
+import type { RoadRoute } from './roadRoute';
 
 const text=(form:FormData,name:string)=>String(form.get(name)||'').trim();
 function localTime(value?:string){return value?localDateInput(new Date(value)):'';}
@@ -45,7 +46,7 @@ export function QuoteFields({preset,listing}:{preset?:QuoteInput|null;listing?:L
 }
 
 const photoKinds:TripUpdateKind[]=['handed_over','partial','damaged','recipient_absent'];
-async function proofImage(form:FormData){
+export async function proofImage(form:FormData){
  const file=form.get('photo');
  if(!(file instanceof File)||!file.size)return undefined;
  if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>10*1024*1024)
@@ -112,8 +113,10 @@ export function DispatchCard({booking:b,user,openInitially=false,onReload,onMess
  useEffect(()=>{
   if(!open)return;
   const sync=()=>refresh(n=>n+1);
-  window.addEventListener('dispatch-synced',sync);
-  return()=>window.removeEventListener('dispatch-synced',sync);
+  const tick=()=>{if(document.visibilityState==='visible'&&navigator.onLine)sync();};
+   const timer=setInterval(tick,10000);document.addEventListener('visibilitychange',tick);window.addEventListener('online',tick);
+   window.addEventListener('dispatch-synced',sync);
+  return()=>{clearInterval(timer);document.removeEventListener('visibilitychange',tick);window.removeEventListener('online',tick);window.removeEventListener('dispatch-synced',sync);};
  },[open]);
  useEffect(()=>{
   if(!open)return;
@@ -195,7 +198,7 @@ export function DispatchCard({booking:b,user,openInitially=false,onReload,onMess
      await api('booking-terms','PATCH',{id:b.id,revision:b.amendment?.revision,mode});
      sync(mode==='approve'?'Yangi shartlar tasdiqlandi.':'Avvalgi shartlar saqlandi.');
     })}>{mode==='approve'?'Yangi shartlarni tasdiqlash':'Rad etish'}</button>)}
-    {b.status==='accepted'&&driver&&<button type="button" className="primary small" disabled={busy} onClick={()=>void perform(()=>transition('loaded'))}><Check size={16}/> {(b.cargo_lot_count||0)>1?'Barcha partiyalarni ortdim':'Yukni ortdim'}</button>}
+    {b.status==='accepted'&&driver&&<button type="button" className="primary small" disabled={busy} onClick={()=>void perform(()=>transition('loaded'))}><Check size={16}/> {(b.cargo_lot_count||0)>1?'Tashuvni boshladim':'Yukni ortdim'}</button>}
     {b.status==='loaded'&&cargoOwner&&<><button type="button" className="primary small" disabled={busy} onClick={()=>void perform(()=>transition('delivered'))}><FileCheck2 size={16}/> Yukni qabul qildim</button>
      <button type="button" className="secondary small" disabled={busy} onClick={()=>void perform(async()=>{
       const result=await api<{code:string;expiresAt:string}>('trip-handover','POST',{id:b.id,mode:'issue'});
@@ -241,7 +244,7 @@ export function DispatchCard({booking:b,user,openInitially=false,onReload,onMess
    {card&&<div className="dispatch-contact">
     <div><strong>{card.partner_name}</strong><small><ShieldCheck size={14}/> {card.partner_phone_verified?'Telefon tasdiqlangan':'Telefon tasdiqlanmagan'} · {card.partner_completed} ta yakunlangan reys</small>
      {card.partner_verified&&<small>Profil administrator tomonidan tekshirilgan</small>}
-     {active&&card.partner_phone&&<a href={'tel:'+card.partner_phone}><Phone size={15}/> {card.partner_phone}</a>}
+     {(active||b.status==='delivered')&&card.partner_phone&&<a href={'tel:'+card.partner_phone}><Phone size={15}/> {card.partner_phone}</a>}
     </div>
     {active&&<div><strong>Ombor va qabul qiluvchi</strong>
      {contact?.pickup_note&&<p>Ortish · {contact.pickup_note}</p>}
@@ -261,6 +264,8 @@ export function DispatchCard({booking:b,user,openInitially=false,onReload,onMess
     })}>Joylashuvni yangilash</button>
     {position&&<a className="text-button" href={'https://yandex.uz/maps/?pt='+position.point.join(',')+'&z=16'} target="_blank" rel="noreferrer"><MapPin size={15}/> Xaritada ochish</a>}
    </div>}
+   {card?.partner_id&&['accepted','loaded','delivered'].includes(b.status)&&<button className="text-button" disabled={busy} onClick={()=>void perform(async()=>{await api('assets','POST',{id:crypto.randomUUID(),kind:'partner',data:{title:card.partner_name,user_id:card.partner_id,note:''}});onMessage('Hamkor profil bo‘limiga saqlandi.');})}>Hamkorni saqlash</button>}
+   {['accepted','loaded','delivered'].includes(b.status)&&<TripLedger booking={b} user={user}/>}
    {!!history.length&&<details className="dispatch-disclosure"><summary>Reys tarixi va xabarlar ({history.length})</summary><ol className="dispatch-history">
     {history.map(event=><li key={event.id}><div><strong>{tripUpdateKinds[event.kind]}</strong><small>{event.actor_id===user.id?'Siz':'Hamkor'} · {prettyDate(event.created_at)}</small>{event.note&&<p>{event.note}</p>}
      {event.photo_attached&&<button type="button" className="text-button" disabled={busy} onClick={()=>void perform(async()=>{
@@ -399,14 +404,15 @@ export function DetourEstimate({truck,cargo}:{truck?:Listing;cargo?:Listing}){
  if(!truck?.route?.length||!cargo)return null;
  async function calculate(){
   if(!truck||!cargo||state.busy)return;
-  const token=++request.current,key=String(import.meta.env.VITE_YANDEX_MAPS_API_KEY||'');
+  const token=++request.current;
   setState({busy:true});
   try{
    const base=listingRoutePoints(truck);
    const ordered=[...base.slice(1,-1),...listingStops(cargo).map(stop=>stop.point)]
     .map(point=>({point,along:project(point,truck.route).fraction})).sort((a,b)=>a.along-b.along).map(entry=>entry.point);
    const withCargo=[base[0],...ordered,base.at(-1)!].filter((point,index,all)=>index===0||point.some((n,i)=>n!==all[index-1][i]));
-   const [plain,extra]=await Promise.all([buildRoadRoute(key,base),buildRoadRoute(key,withCargo)]);
+   const {routes}=await api<{routes:RoadRoute[]}>('routes','POST',{points:withCargo});
+   const plain={distance_km:truck.distance_km,duration_seconds:undefined},extra=routes[0];if(!extra)throw new Error('Marshrut topilmadi.');
    if(token!==request.current)return;
    const minutes=plain.duration_seconds!==undefined&&extra.duration_seconds!==undefined?Math.max(0,Math.round((extra.duration_seconds-plain.duration_seconds)/60)):undefined;
    setState({km:Math.max(0,Math.round((extra.distance_km-plain.distance_km)*10)/10),minutes});

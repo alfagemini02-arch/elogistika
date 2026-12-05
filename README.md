@@ -1,5 +1,19 @@
 # E-Logistika — O‘zbekiston logistika tarmog‘i
 
+## 2026-12-05: to‘xtab qolgan amaliy yangilanishlar
+
+E’lon bo‘yicha shaxsiy savol-javob, garaj, saqlangan manzillar, hamkorlar va takroriy tashuv shablonlari mavjud. Moslashtirishda foydalanuvchi o‘z e’lonini tanlaydi. Faol reys kartochkasida yuk partiyalari, kutish vaqti, haydovchi qayd qilgan to‘lovlar, hujjat rasmlari va administratorga murojaatlar ko‘rsatiladi. To‘lov qaydi bank o‘tkazmasi emas.
+
+Ushbu funksiyalar `012_practical_workflow.sql` migratsiyasini talab qiladi. To‘xtab qolgan, sintaktik jihatdan bajarilmaydigan 012 fayl yakunlandi; oldingi 001–011 migratsiyalar o‘zgartirilmadi. Migratsiyalarni toza PostGIS bazasida `.github/workflows/verify.yml` tekshiradi. Production bazaga ushbu ish davomida ulanish yoki migratsiya bajarilmadi.
+
+Yakunlangan qismlar: qadoq vazni/hajmi hisoblagichi, bir yuk bo‘yicha takliflarni solishtirish, mos e’lon yaratishga o‘tish, admin murojaat shakli. Telefon orqali kirish maydoni, tahrirlashda vaqt oralig‘ini saqlash, reys qaydlarida buyurtma holatini ajratish, to‘lovni qayta yuborishdagi takrorlanish va kutish qaydlarining takrorlanishi tuzatildi.
+
+Yangi marshrutlar OSRM server so‘rovi orqali olinadi va foydalanuvchiga bog‘langan, bir soatlik HMAC token bilan tasdiqlanadi. Yandex v3 xaritani ko‘rsatadi; eski approximate e’lon uchun Yandex 2.1 yordamchi marshruti saqlangan. `ARXITEKTURA.md`dagi eski Yandex-only tavsif yangi e’lon oqimiga tatbiq etilmaydi.
+
+Tashqi sozlamalar: Neon’da 012 gacha barcha migratsiyalar; Vercel’da DATABASE_URL, APP_URL, ROUTING_SIGNING_SECRET, kerak bo‘lsa ROUTING_BASE_URL; xarita uchun VITE_YANDEX_MAPS_API_KEY va manzil qidiruvi uchun YANDEX_GEOCODER_API_KEY; Telegram uchun bot/webhook sozlamalari va qayta yuborish vazifasi uchun CRON_SECRET. Mavjud cron kuniga bir marta ishlaydi; shu sabab muvaffaqiyatsiz Telegram xabari keyingi API chaqiruvi yoki cron paytida qayta uriniladi.
+
+Mahalliy tekshiruv: npm registry DNS orqali ochilmagani uchun `npm ci` yakunlanmadi. Boshqa mahalliy loyihadagi mavjud kutubxonalar bilan testlar va `scripts/check-local.cjs` yordamchi tekshiruvi bajarildi. Bu yordamchi tekshiruv Neon/Dexie uchun soddalashtirilgan turlardan foydalanadi; lockfile bo‘yicha to‘liq `npm ci`, `npm test`, `npm run build` va PostGIS regressiyasi CI’da bajarilishi kerak.
+
 Yuk egalari, haydovchilar va dispetcherlar uchun xarita asosidagi veb-ilova va Telegram Mini App. Kodlar GitHub → Vercel orqali joylashga, ma’lumotlar bazasi esa Neon PostgreSQL uchun yozilgan.
 
 **Kompyuterga hech narsa o‘rnatishingiz shart emas.** Quyidagi barcha bosqichlarni brauzerda bajarasiz. Vercel kutubxonalarni o‘z serverida o‘rnatadi va loyihani yig‘adi.

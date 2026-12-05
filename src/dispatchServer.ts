@@ -7,7 +7,7 @@ type Sql=NeonQueryFunction<false,false>;
 type Fail=(status:number,message:string)=>never;
 type Sender=(chatId:number,text:string,markup?:unknown)=>Promise<unknown>;
 const fields=z.enum(Object.keys(tripUpdateKinds) as [keyof typeof tripUpdateKinds,...(keyof typeof tripUpdateKinds)[]]);
-const photoSchema=z.string().max(355000).refine(value=>{
+export const photoSchema=z.string().max(355000).refine(value=>{
  const match=/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(value);
  if(!match)return false;
  const bytes=Buffer.from(match[2],'base64');
@@ -26,14 +26,14 @@ export function validateTripQuote(quote:QuoteInput,fail:Fail){
 }
 
 const notificationText:Record<string,string>={
- offer:'Yangi narxli taklif keldi.',counter:'Qarshi taklif keldi.',accepted:'Taklif qabul qilindi.',
+ question:'E’lon bo‘yicha yangi savol yoki javob bor.',offer:'Yangi narxli taklif keldi.',counter:'Qarshi taklif keldi.',accepted:'Taklif qabul qilindi.',
  loaded:'Yuk ortildi.',delivered:'Yukni qabul qilish tasdiqlandi.',cancelled:'Reys yoki taklif bekor qilindi.',
  amendment:'Reys shartlarini o‘zgartirish taklifi keldi.',amendment_approved:'Yangi reys shartlari tasdiqlandi.',
  amendment_declined:'Yangi shartlar rad etildi.',search_match:'Saqlangan qidiruvingizga mos yangi e’lon bor.',
  ...tripUpdateKinds,message:'Reys bo‘yicha yangi xabar bor.'
 };
 
-export async function flushDispatch(sql:Sql,send:Sender,target:{booking?:string;listing?:string}={},take=8){
+export async function flushDispatch(sql:Sql,send:Sender,target:{booking?:string;listing?:string}={},take=50){
  const app=process.env.APP_URL;
  if(!process.env.TELEGRAM_BOT_TOKEN||!app?.startsWith('https://'))return 0;
  try{
@@ -43,22 +43,22 @@ export async function flushDispatch(sql:Sql,send:Sender,target:{booking?:string;
     WHERE n.finished_at IS NULL AND n.attempts<5 AND n.ready_at<=now()
      AND (${target.booking??null}::uuid IS NULL OR n.booking_id=${target.booking??null}::uuid)
      AND (${target.listing??null}::uuid IS NULL OR n.listing_id=${target.listing??null}::uuid)
-    ORDER BY n.ready_at,n.id LIMIT ${take} FOR UPDATE SKIP LOCKED
+    ORDER BY (n.booking_id IS NOT NULL) DESC,n.ready_at,n.id LIMIT ${take} FOR UPDATE SKIP LOCKED
    ), claimed AS (
     UPDATE trip_notifications n SET attempts=n.attempts+1,ready_at=now()+interval '2 minutes'
     FROM picked p WHERE n.id=p.id RETURNING n.*
    )
    SELECT n.*,u.telegram_id,u.suspended,COALESCE(p.notify_trips,true) notify_trips,p.route_alert,
-    CASE WHEN n.listing_id IS NULL THEN true ELSE l.status='active' AND l.expires_at>now()
+    CASE WHEN n.listing_id IS NULL OR n.kind='question' THEN true ELSE l.status='active' AND l.expires_at>now()
      AND owner.suspended=false AND p.route_alert->>'kind'=l.kind
-     AND (p.route_alert->>'from'='' OR lower(p.route_alert->>'from')=lower(l.origin))
-     AND (p.route_alert->>'to'='' OR lower(p.route_alert->>'to')=lower(l.destination))
+     AND logistics_place_matches(l.origin,l.pickup,coalesce(p.route_alert->>'from',''))
+     AND logistics_place_matches(l.destination,l.dropoff,coalesce(p.route_alert->>'to',''))
     END AS relevant
    FROM claimed n JOIN users u ON u.id=n.recipient_id LEFT JOIN logistics_preferences p ON p.user_id=u.id
    LEFT JOIN listings l ON l.id=n.listing_id LEFT JOIN users owner ON owner.id=l.owner_id`;
   await Promise.all(rows.map(async n=>{
    try{
-    if(n.telegram_id&&!n.suspended&&n.relevant&&(n.booking_id?n.notify_trips:!!n.route_alert)){
+    if(n.telegram_id&&!n.suspended&&n.relevant&&(n.booking_id||n.kind==='question'?n.notify_trips:!!n.route_alert)){
      const link=new URL('/',app);
      link.searchParams.set(n.booking_id?'booking':'listing',String(n.booking_id||n.listing_id));
      await send(Number(n.telegram_id),notificationText[n.kind]||'Reys yangilandi.',{
@@ -117,9 +117,9 @@ export async function dispatchRequest(
  if(action==='trip-card'&&method==='GET'){
   const id=z.uuid().parse(url.searchParams.get('id'));
   const rows=await sql`
-   SELECT b.status,c.pickup,c.dropoff,
-    CASE WHEN b.status IN ('accepted','loaded') THEN c.private_handling ELSE '{}'::jsonb END private_handling,
-    u.name partner_name,CASE WHEN b.status IN ('accepted','loaded') THEN u.phone ELSE '' END partner_phone,
+   SELECT b.status,c.pickup,c.dropoff,u.id partner_id,
+    CASE WHEN b.status IN ('accepted','loaded','delivered') THEN c.private_handling ELSE '{}'::jsonb END private_handling,
+    u.name partner_name,CASE WHEN b.status IN ('accepted','loaded','delivered') THEN u.phone ELSE '' END partner_phone,
     u.phone_verified_at IS NOT NULL partner_phone_verified,u.verified partner_verified,
     CASE WHEN b.status IN ('accepted','loaded') AND owner.tracking_trip=t.id THEN t.gps_at END gps_at,
     (SELECT count(*) FROM bookings p JOIN listings pc ON pc.id=p.cargo_id JOIN listings pt ON pt.id=p.truck_id

@@ -5,13 +5,14 @@ import { bodies, cities, payments, roles, vehicles, states, money, prettyDate, m
 import { api, ApiError, getToken, saveAuth, clearAuth, cacheListings, cachedListings, flushQueue, queueAction, telegram } from './client';
 import { demoListings } from './demo';
 import { Modal, AuthForm, ListingForm, OfferForm, Field, ErrorText, SetPasswordForm } from './Forms';
+import { Questions, RelevantListings } from './WorkspaceTools';
 import Dashboard, { Empty } from './Dashboard';
 import RouteDetails from './RouteDetails';
 import { initializeTelegramView } from './telegram';
 const LogisticsMap=lazy(()=>import('./Map'));
 const AdminPortal=lazy(()=>import('./AdminPortal'));
 type FeedPage={items:Listing[];demo:boolean;nextCursor?:string|null};
-type ModalName='auth'|'create'|'offer'|'report'|'about'|'set-password'|null;
+type ModalName='auth'|'create'|'offer'|'report'|'about'|'set-password'|'relevant'|null;
 
 export default function App(){return window.location.pathname.replace(/\/+$/,'')==='/admin'?<Suspense fallback={<p>Admin panel yuklanmoqda…</p>}><AdminPortal/></Suspense>:<PublicApp/>;}
 function PublicApp(){
@@ -27,9 +28,11 @@ function PublicApp(){
  });
  const [focusBooking]=useState(()=>new URLSearchParams(window.location.search).get('booking')||'');
  const [focusListing]=useState(()=>new URLSearchParams(window.location.search).get('listing')||'');
- const tripOpened=useRef(false),[listingSeed,setListingSeed]=useState<{item:Listing;reverse:boolean}>();
+ const tripOpened=useRef(false),[listingSeed,setListingSeed]=useState<{item:Listing;reverse:boolean;edit?:boolean}>();
  const [demo,setDemo]=useState(false),[testLoginEnabled,setTestLoginEnabled]=useState(false),[loading,setLoading]=useState(true),[authChecking,setAuthChecking]=useState(true),[error,setError]=useState(''),[toast,setToast]=useState(''),[offline,setOffline]=useState(!navigator.onLine),[stale,setStale]=useState(false);
  const [view,setView]=useState(user&&!navigator.onLine?'trips':'map'),[modal,setModal]=useState<ModalName>(null),[kind,setKind]=useState<'cargo'|'truck'>('cargo'),[from,setFrom]=useState(''),[to,setTo]=useState(''),[query,setQuery]=useState('');
+ const currentView=useRef(view);currentView.current=view;
+ const [near,setNear]=useState<[number,number]|null>(null),[radius,setRadius]=useState('30');
  const chooseKind=(value:'cargo'|'truck')=>setKind(value);
  const [chip,setChip]=useState('all'),[filters,setFilters]=useState(false),[body,setBody]=useState(''),[payment,setPayment]=useState(''),[maxWeight,setMaxWeight]=useState(''),[verified,setVerified]=useState(false),[sort,setSort]=useState('new');
  const [dark,setDark]=useState(()=>localStorage.getItem('yolyuk-theme')==='dark'),[saved,setSaved]=useState<string[]>(()=>{try{return (JSON.parse(localStorage.getItem('yolyuk-saved')||'[]') as unknown[]).filter((id):id is string=>typeof id==='string'&&/^[0-9a-f-]{36}$/i.test(id)).slice(0,500);}catch{return [];}}),[snap,setSnap]=useState(1),[more,setMore]=useState(false);
@@ -41,7 +44,7 @@ function PublicApp(){
  const [locationAttempt,requestLocation]=useState(0);
  const closeModal=useCallback(()=>{setModal(null);setListingSeed(undefined);},[]);
  const notify=useCallback((s:string)=>setToast(s),[]);
- const feedParams={kind,from,to,query:query.trim(),body,payment,chip,sort,maxWeight,verified:String(verified),...(view==='saved'?{saved:JSON.stringify(saved)}:{})};
+ const feedParams={...(near?{near:JSON.stringify(near),radius}:{}),kind,from,to,query:query.trim(),body,payment,chip,sort,maxWeight,verified:String(verified),...(view==='saved'?{saved:JSON.stringify(saved)}:{})};
  const feedKey=JSON.stringify(feedParams);
  const showMap=['map','list','saved'].includes(view);
  useEffect(()=>{
@@ -126,7 +129,7 @@ function PublicApp(){
    }).catch(e=>{if(!controller.signal.aborted)notify((e as Error).message);});
   return()=>controller.abort();
  },[selected?.id,user?.id,demo,locationAttempt,notify]);
- const select=useCallback((item:Listing)=>{setLocationState(null);requestLocation(0);setDetailOpen(false);setView('map');setSelected(item);setSnap(1);telegram()?.HapticFeedback?.selectionChanged();},[]);
+ const select=useCallback((item:Listing)=>{setLocationState(null);requestLocation(0);setDetailOpen(currentView.current!=='map');setView(v=>['list','saved','map'].includes(v)?v:'map');setSelected(item);setSnap(1);telegram()?.HapticFeedback?.selectionChanged();},[]);
  useEffect(()=>{
   if(!user)return;
   try{sessionStorage.setItem('elogistika-offline-user',JSON.stringify({at:Date.now(),user}));}catch{}
@@ -142,7 +145,7 @@ function PublicApp(){
  },[focusListing,select,notify]);
  const toggleSave=(id:string)=>setSaved(s=>s.includes(id)?s.filter(v=>v!==id):[...s.slice(-499),id]);
  const requireUser=(fn:()=>void)=>{if(!user){if(authChecking){notify('Telegram orqali avtomatik kirish tekshirilmoqda.');return;}setModal('auth');return;}if(!user.onboarding_complete){setView('profile');notify('Avval telefon va profilingizni tasdiqlang.');return;}fn();};
- const navigate=(v:string)=>{setMore(false);if(['trips','profile'].includes(v)&&!user){if(authChecking){notify('Telegram orqali avtomatik kirish tekshirilmoqda.');return;}setModal('auth');return;}if(user&&!user.onboarding_complete&&v!=='profile'){setView('profile');notify("Avval ro'yxatdan o'tishni yakunlang.");return;}if(v==='map'){chooseKind('cargo');resetFilters();}setView(v);setSelected(null);};
+ const navigate=(v:string)=>{setMore(false);if(['trips','profile'].includes(v)&&!user){if(authChecking){notify('Telegram orqali avtomatik kirish tekshirilmoqda.');return;}setModal('auth');return;}if(user&&!user.onboarding_complete&&v!=='profile'){setView('profile');notify("Avval ro'yxatdan o'tishni yakunlang.");return;}setView(v);setSelected(null);};
  const reloadAll=()=>{
   if(showMap){feedVersion.current++;feedRequest.current?.abort();feedRequest.current=null;void refresh(true);}
   void loadMine();
@@ -159,7 +162,7 @@ function PublicApp(){
   return result.sort((a,b)=>sort==='price'?a.price-b.price:sort==='weight'?b.weight-a.weight:new Date(b.created_at).getTime()-new Date(a.created_at).getTime());
  },[demo,items,kind,from,to,view,saved,query,chip,body,payment,maxWeight,verified,sort]);
  const filterCount=[body,payment,maxWeight,verified].filter(Boolean).length;
- const resetFilters=()=>{setFrom('');setTo('');setQuery('');setChip('all');setBody('');setPayment('');setMaxWeight('');setVerified(false);};
+ const resetFilters=()=>{setNear(null);setFrom('');setTo('');setQuery('');setChip('all');setBody('');setPayment('');setMaxWeight('');setVerified(false);};
  const onListingCreated=(item:Listing)=>{
   // Ignore requests for the previous (often opposite-kind) feed and bypass CDN cache.
   feedVersion.current++;feedRequest.current?.abort();feedRequest.current=null;freshFeed.current=true;
@@ -169,6 +172,7 @@ function PublicApp(){
  };
  async function showRelevant(){
   if(!user){navigate('profile');return;}
+  if(mine.some(i=>i.status==='active'&&Date.parse(i.expires_at)>Date.now())){setModal('relevant');return;}
   const active=mine.filter(i=>i.status==='active'&&Date.parse(i.expires_at)>Date.now());
   if(user.role==='shipper'){
    const cargo=active.find(i=>i.kind==='cargo');
@@ -221,9 +225,9 @@ function PublicApp(){
  {user&&view!=='saved'&&<button className="suggest-matches secondary small" type="button" onClick={()=>void showRelevant()}><Navigation size={15}/> {user.role==='shipper'?'Yukimga mos mashinalar':'Menga mos yuklar'}</button>}
  <div className="search-content"><div className="segmented kind-tabs"><button className={kind==='cargo'?'active':''} onClick={()=>{chooseKind('cargo');setSelected(null);}}><Package size={19}/> Yuklar</button><button className={kind==='truck'?'active':''} onClick={()=>{chooseKind('truck');setSelected(null);}}><Truck size={19}/> Mashinalar</button></div>
  <div className="route-inputs"><div><label htmlFor="from">Qayerdan</label><div className="select-with-icon"><MapIcon size={17}/><select id="from" value={from} onChange={e=>setFrom(e.target.value)}><option value="">Barcha hududlar</option>{Object.keys(cities).map(k=><option key={k}>{k}</option>)}</select></div></div><button className="swap-button" aria-label="Yo‘nalishni almashtirish" onClick={()=>{setFrom(to);setTo(from);}}><ArrowUpDown size={16}/></button><div><label htmlFor="to">Qayerga</label><div className="select-with-icon"><Navigation size={17}/><select id="to" value={to} onChange={e=>setTo(e.target.value)}><option value="">Barcha yo‘nalishlar</option>{Object.keys(cities).map(k=><option key={k}>{k}</option>)}</select></div></div></div>
- <div className="quick-filters">{[['all','Barchasi'],['dogruz','Dogruz'],['cash','Naqd'],['urgent','Shoshilinch']].map(([key,label])=><button key={key} className={chip===key?'active':''} onClick={()=>setChip(key)}>{key==='dogruz'&&<Plus size={13}/>} {label}</button>)}<button className={filters||filterCount?'filter-toggle active':'filter-toggle'} aria-label="Kengaytirilgan filtrlar" aria-expanded={filters} onClick={()=>setFilters(!filters)}><SlidersHorizontal size={16}/>{filterCount>0&&filterCount}</button></div>
+ <div className="nearby-search"><button className="secondary small" type="button" onClick={()=>{if(!navigator.geolocation){notify('GPS mavjud emas.');return;}navigator.geolocation.getCurrentPosition(p=>{setNear([p.coords.longitude,p.coords.latitude]);setFrom('');notify('Yuk olish joyi sizga yaqin e’lonlar ko‘rsatilmoqda.');},()=>notify('GPS ruxsatini tekshiring.'),{timeout:15000});}}>Menga yaqin</button><select aria-label="Yaqinlik masofasi" value={radius} onChange={e=>setRadius(e.target.value)}>{[10,30,50,100].map(k=><option key={k} value={k}>{k} km</option>)}</select>{near&&<button className="text-button" onClick={()=>setNear(null)}>Yaqinlikni bekor qilish</button>}</div><div className="quick-filters">{[['all','Barchasi'],['dogruz','Dogruz'],['cash','Naqd'],['urgent','Shoshilinch']].map(([key,label])=><button key={key} className={chip===key?'active':''} onClick={()=>setChip(key)}>{key==='dogruz'&&<Plus size={13}/>} {label}</button>)}<button className={filters||filterCount?'filter-toggle active':'filter-toggle'} aria-label="Kengaytirilgan filtrlar" aria-expanded={filters} onClick={()=>setFilters(!filters)}><SlidersHorizontal size={16}/>{filterCount>0&&filterCount}</button></div>
  {filters&&<div className="advanced-filters"><div className="search-field"><Search size={17}/><input placeholder="Yuk yoki shahar qidirish" aria-label="Matn bo‘yicha qidirish" value={query} onChange={e=>setQuery(e.target.value)}/></div><div className="form-grid"><Field label="Kuzov"><select value={body} onChange={e=>setBody(e.target.value)}><option value="">Barchasi</option>{Object.entries(bodies).map(([k,v])=><option value={k} key={k}>{v}</option>)}</select></Field><Field label="To‘lov"><select value={payment} onChange={e=>setPayment(e.target.value)}><option value="">Barchasi</option>{Object.entries(payments).map(([k,v])=><option value={k} key={k}>{v}</option>)}</select></Field></div><Field label={kind==='truck'?'Minimal bo‘sh sig‘im (t)':'Maksimal yuk vazni (t)'}><input type="number" min="0.01" max="100" step="0.1" placeholder="Cheklanmagan" value={maxWeight} onChange={e=>setMaxWeight(e.target.value)}/></Field><label className="check"><input type="checkbox" checked={verified} onChange={e=>setVerified(e.target.checked)}/> Faqat tasdiqlanganlar</label><button className="text-button" onClick={resetFilters}>Filtrlarni tozalash</button></div>}
- <div className="results-toolbar"><span><strong>{visible.length}</strong> ta {kind==='cargo'?'yuk':'mashina'}</span><select aria-label="Saralash" value={sort} onChange={e=>setSort(e.target.value)}><option value="new">Yangi e’lonlar</option><option value="price">Arzon narx</option><option value="weight">Katta vazn</option></select></div>
+ <div className="results-toolbar"><span><strong>{visible.length}</strong> ta {kind==='cargo'?'yuk':'mashina'}</span><select aria-label="Saralash" value={sort} onChange={e=>setSort(e.target.value)}><option value="new">Yangi e’lonlar</option><option value="price">Arzon narx</option><option value="price_desc">Yuqori narx</option><option value="weight">Katta vazn</option></select></div>
  {error&&<div className="feed-error"><p>{error}</p><button className="text-button" onClick={()=>void refresh()}><RefreshCw size={14}/> Qayta urinish</button></div>}
  {view==='map'&&<div className="map-feed-summary" role="status"><span>{loading?'E’lonlar yuklanmoqda…':visible.length?`${visible.length}${hasMore?'+':''} ta ${kind==='cargo'?'yuk':'mashina'} topildi`:`Bu filtrlarda ${kind==='cargo'?'yuk':'mashina'} topilmadi`}</span>{!loading&&!visible.length&&<p>Boshqa e’lon turini tanlang yoki filtrlarni tozalang.</p>}<div><button type="button" className="text-button" onClick={resetFilters}>Filtrlarni tozalash</button><button type="button" className="text-button" onClick={()=>setView('list')}>Ro‘yxatni ochish <ChevronRight size={14}/></button></div>{hasMore&&<button type="button" className="secondary small full" disabled={loadingMore} onClick={()=>void loadMore()}>{loadingMore?'Yuklanmoqda…':'Yana e’lonlarni ko‘rsatish'}</button>}</div>}
  <div className="results-list">{loading?<div className="list-loading">E’lonlar yuklanmoqda…</div>:!visible.length?<Empty icon={<Search/>} title={view==='saved'?'Saqlangan e’lon topilmadi':'Hozircha mos e’lon yo‘q'} text={view==='saved'?'Boshqa tur yoki hududni tanlang. E’londagi xatcho‘p belgisini bosib saqlang.':'Filtrlarni o‘zgartiring yoki birinchi e’lonni joylang.'}/>:visible.map(i=><ListingRow key={i.id} item={i} selected={selected?.id===i.id} onSelect={()=>select(i)} saved={saved.includes(i.id)} onSave={()=>toggleSave(i.id)}/>)}{hasMore&&<button className="secondary full" disabled={loadingMore} onClick={()=>void loadMore()}>{loadingMore?'Yuklanmoqda…':'Yana e’lonlarni yuklash'}</button>}{expandedFeed.current&&<button className="text-button full" type="button" onClick={()=>void refresh(true)}><RefreshCw size={14}/> Ro‘yxatni yangilash</button>}</div>
@@ -231,7 +235,7 @@ function PublicApp(){
   {selected&&detailOpen&&(!demo&&!selected.route.length
    ?<section className="feed-error listing-detail-status" role="status"><p>{detailError||'Marshrut va e’lon tafsilotlari yuklanmoqda…'}</p>{detailError&&<button className="text-button" onClick={()=>retryDetail(n=>n+1)}><RefreshCw size={14}/> Qayta urinish</button>}<button className="text-button" onClick={()=>setSelected(null)}>Yopish</button></section>
    :<Detail key={selected.id+':'+(user?.id||'guest')} item={selectedItem??selected} user={user} demo={demo} saved={saved.includes(selected.id)} onSave={()=>toggleSave(selected.id)} onClose={()=>setDetailOpen(false)} onOffer={()=>requireUser(()=>setModal('offer'))} onLogin={()=>setModal('auth')} onReport={()=>requireUser(()=>setModal('report'))} onMessage={notify} matches={matches} backhaul={backhaul} matchLoading={matchLoading} onSelect={select} onLocate={selected.kind==='truck'&&user&&!demo?()=>requestLocation(n=>n+1):undefined}/>)}
- </>:user?<Dashboard key={user.id} tab={view} focusBooking={focusBooking||undefined} onDuplicate={(item,reverse)=>{setListingSeed({item,reverse});setModal('create');}} user={user} mine={mine} onReload={reloadAll} onCreate={()=>setModal('create')} onSelect={i=>{setView('map');select(i);}} onMessage={notify} onUser={updateUser} onLogout={()=>void logout()}/>:null}
+ </>:user?<Dashboard key={user.id} tab={view} onEdit={item=>{setListingSeed({item,reverse:false,edit:true});setModal('create');}} focusBooking={focusBooking||undefined} onDuplicate={(item,reverse)=>{setListingSeed({item,reverse});setModal('create');}} user={user} mine={mine} onReload={reloadAll} onCreate={()=>setModal('create')} onSelect={i=>{setView('map');select(i);}} onMessage={notify} onUser={updateUser} onLogout={()=>void logout()}/>:null}
  </main>
  <nav className="mobile-nav"><Nav icon={<Package/>} label="E’lonlar" active={view==='list'} onClick={()=>navigate('list')}/><Nav icon={<MapIcon/>} label="Xarita" active={view==='map'} onClick={()=>navigate('map')}/><button className="mobile-create" onClick={()=>setModal('create')}><Plus size={23}/><span>E’lon</span></button><Nav icon={<Truck/>} label="Reyslarim" active={view==='trips'} onClick={()=>navigate('trips')}/><Nav icon={<UserRound/>} label="Profil" active={view==='profile'} onClick={()=>setMore(!more)}/></nav>
  {more&&<div className="mobile-menu"><button onClick={()=>navigate('profile')}><UserRound size={18}/> Profil</button><button onClick={()=>navigate('saved')}><Bookmark size={18}/> Saqlangan e'lonlar</button><button onClick={()=>setDark(!dark)}>{dark?<Sun size={18}/>:<Moon size={18}/>} Rang rejimini almashtirish</button><button onClick={()=>{setMore(false);setModal('about');}}><Info size={18}/> Loyiha haqida</button></div>}
@@ -244,18 +248,19 @@ function PublicApp(){
     offer:'Hamkorlik taklifi',
     report:'Shikoyat yuborish',
     about:'E-Logistika haqida',
-    'set-password':'Kirish parolini o‘rnating'
+    'set-password':'Kirish parolini o‘rnating',relevant:'E’loningizga mos takliflar'
    }[modal]}
    onClose={closeModal}
    wide={modal==='create'}
-   dismissible={modal!=='set-password'}
+   dismissible={true}
   >
+   {modal==='relevant'&&<RelevantListings mine={mine} onSelect={i=>{closeModal();setView('list');select(i);setDetailOpen(true);}}/>}
    {modal==='auth'&&<AuthForm onAuth={onAuth} demo={demo} testLoginEnabled={testLoginEnabled}/>} 
    {modal==='create'&&(user||demo
     ?<ListingForm user={user} demo={demo} seed={listingSeed} onCreated={onListingCreated}/>
     :<AuthForm demo={demo} testLoginEnabled={testLoginEnabled} onAuth={onCreateAuth}/>
    )}
-   {modal==='offer'&&selected&&<OfferForm selected={selected} mine={mine} onDone={()=>{closeModal();reloadAll();notify("Taklif yuborildi. Javobni Reyslarim bo’limida kuzating.");}}/>}
+   {modal==='offer'&&selected&&<OfferForm selected={selected} mine={mine} user={user} onCreate={()=>setModal('create')} onDone={()=>{closeModal();reloadAll();notify("Taklif yuborildi. Javobni Reyslarim bo’limida kuzating.");}}/>}
    {modal==='report'&&selected&&<ReportForm item={selected} onDone={()=>{closeModal();notify('Shikoyat administratorga yuborildi.');}}/>}
    {modal==='set-password'&&<SetPasswordForm onSaved={u=>{setUser(u);closeModal();notify('Parol saqlandi. Endi brauzerdan ham kira olasiz.');}}/>}
    {modal==='about'&&(
@@ -285,9 +290,9 @@ function Detail({item:i,user,demo,saved,onSave,onClose,onOffer,onLogin,onReport,
  <div className="detail-specs"><div><Weight size={18}/><small>{i.kind==='cargo'?(i.cargo_lots&&i.cargo_lots.length>1?'Eng katta yuklama':'Yuk vazni'):'Ajratilgan sig‘im'}</small><strong>{i.weight} t</strong></div><div><Truck size={18}/><small>Kuzov turi</small><strong>{bodies[i.body]}</strong></div><div><Banknote size={18}/><small>To‘lov</small><strong>{payments[i.payment]}</strong></div></div>
  <button className="expand-detail" onClick={()=>setExpanded(!expanded)}>{expanded?'Tafsilotlarni qisqartirish':'Barcha tafsilotlar va yo‘nalish'}<ChevronRight size={16}/></button>
  <div className="detail-extra"><div className="detail-owner"><div className="avatar">{i.owner_name?.charAt(0)||'Y'}</div><div><strong>{i.owner_name||user?.name||'Foydalanuvchi'}</strong><small>{roles[i.owner_role]||'E’lon egasi'} {i.verified&&'· Profil tekshirilgan'}</small><small>{i.phone_verified?'Telefon tasdiqlangan · ':''}{i.completed_trips!==undefined?i.completed_trips+' ta yakunlangan reys':''}</small></div>{i.rating&&<span className="rating"><Star size={15}/> {i.rating}</span>}</div><dl><div><dt>Jo‘nash</dt><dd>{prettyDate(i.departure)}</dd></div><div><dt>Hajm / uzunlik</dt><dd>{i.volume} m³ / {i.length} m</dd></div><div><dt>To‘lov muddati</dt><dd>{i.payment_term}</dd></div><div><dt>Yuklash</dt><dd>{{rear:'Orqadan',side:'Yondan',top:'Tepadan'}[i.loading]}</dd></div><div><dt>Masofa</dt><dd>{i.route_kind==='approximate'?'Taxminiy ':''}{i.distance_km} km</dd></div>{i.kind==='truck'&&<div><dt>GPS yangilanishi</dt><dd>{i.gps_at?prettyDate(i.gps_at):'Hali yuborilmagan'}</dd></div>}{i.plate&&<div><dt>Davlat raqami</dt><dd>{i.plate}</dd></div>}{i.body==='ref'&&<div><dt>Harorat</dt><dd>{i.temp_min} … {i.temp_max} °C</dd></div>}</dl>{i.route_kind==='approximate'&&<p className="fine notice">Bu eski e’londagi masofa taxminiy. Xaritada yo‘l marshruti qayta hisoblanadi; eski yozuvdagi masofa avtomatik o‘zgarmaydi.</p>}<RouteDetails item={i}/><p className="description">{i.description||'Qo‘shimcha tavsif kiritilmagan.'}</p>{i.kind==='truck'&&<><h3 className="subheading">Yo‘l ustidagi dogruz <span>{matches.length}</span></h3>{matchLoading?<p className="fine">Mos yuklar qidirilmoqda…</p>:!user&&!demo?<button className="text-button" onClick={onLogin}>Mos yuklarni ko‘rish uchun kiring</button>:!matches.length?<p className="fine">Hozircha sig‘im, kuzov va yo‘nalishga mos yuk yo‘q.</p>:matches.map(m=><button className="match-row" key={m.cargo.id} onClick={()=>onSelect(m.cargo)}><span><strong>{m.cargo.origin} → {m.cargo.destination}</strong><small>{m.cargo.weight} t · taxminiy +{m.detour} km</small></span><b>{money(m.cargo.price)}</b></button>)}{backhaul.length>0&&<><h3 className="subheading">Qaytish yuki nomzodlari</h3><p className="fine">Hozirgi reys tugagach, qaytish uchun yangi transport e’loni yarating. Vaqt va moslikni alohida kelishing.</p>{backhaul.map(b=><button className="match-row" key={b.id} onClick={()=>onSelect(b)}><span>{b.origin} → {b.destination}<small>{b.weight} t</small></span><b>{money(b.price)}</b></button>)}</>}</>}
- <button className="text-button muted" onClick={onReport}><Flag size={14}/> E’lon ustidan shikoyat</button></div></div>
+ {i.photos?.length? <div className="photo-grid">{i.photos.map((src,n)=><img src={src} alt={'E’lon rasmi '+(n+1)} key={n}/>)}</div>:null}{user&&!demo&&<Questions user={user} listing={i}/>}<button className="text-button muted" onClick={onReport}><Flag size={14}/> E’lon ustidan shikoyat</button></div></div>
  {onLocate&&<button type="button" className="secondary small trip-position-action" onClick={onLocate}><LocateFixed size={16}/> Reys joylashuvi</button>}
- <div className="detail-bottom"><div className="detail-price"><small>{i.price?'Taklif narxi':'Narx'}</small><strong>{i.price?money(i.price):'Kelishiladi'} {i.price>0&&<span>so‘m</span>}</strong></div>{contact?<a className="primary" href={`tel:${contact}`}><Phone size={16}/>{contact}</a>:<button className="primary" disabled={busy} onClick={()=>void getContact()}><Phone size={16}/>{busy?'Kutilmoqda…':'Bog‘lanish'}</button>}</div>{i.owner_id!==user?.id&&<button className="offer-button" onClick={()=>{if(demo){onMessage('Namuna e’loniga taklif yuborilmaydi. Avval Neon bazasini ulang.');return;}onOffer();}}> {i.kind==='cargo'?'Transport taklif qilish':'Yuk taklif qilish'} <ChevronRight size={15}/></button>}
+ <div className="detail-bottom"><div className="detail-price"><small>{i.price?'Taklif narxi':'Narx'}</small><strong>{i.price?money(i.price):'Kelishiladi'} {i.price>0&&<span>so‘m</span>}</strong></div>{contact?<a className="primary" href={`tel:${contact}`}><Phone size={16}/>{contact}</a>:<button className="primary" disabled={busy} onClick={()=>void getContact()}><Phone size={16}/>{busy?'Kutilmoqda…':'Kelishuv telefoni'}</button>}</div>{i.owner_id!==user?.id&&<button className="offer-button" onClick={()=>{if(demo){onMessage('Namuna e’loniga taklif yuborilmaydi. Avval Neon bazasini ulang.');return;}onOffer();}}> {i.kind==='cargo'?'Transport taklif qilish':'Yuk taklif qilish'} <ChevronRight size={15}/></button>}
  </section>;
 }
 function ReportForm({item,onDone}:{item:Listing;onDone:()=>void}){const [reason,setReason]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);return <form className="form-stack" onSubmit={async e=>{e.preventDefault();setBusy(true);try{await api('reports','POST',{listing_id:item.id,reason});onDone();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}}><p><strong>{item.title}</strong> · {item.origin} → {item.destination}</p><Field label="Sabab va vaziyat"><textarea minLength={10} maxLength={1500} rows={5} required value={reason} onChange={e=>setReason(e.target.value)} placeholder="Nima bo‘lganini batafsil yozing. Shaxsiy maxfiy ma’lumotlarni qo‘shmang."/></Field><ErrorText error={error}/><button className="primary" disabled={busy}>Shikoyat yuborish</button></form>;}

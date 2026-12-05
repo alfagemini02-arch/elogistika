@@ -8,7 +8,7 @@ const ts=require(path.join(process.env.LOCAL_NODE_MODULES||path.resolve('node_mo
 function loadModule(filename,globals={}){
  const source=fs.readFileSync(path.join(__dirname,'..','src',filename),'utf8');
  const output=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
- const exports={};vm.runInNewContext(output,{exports,...globals});return exports;
+ const exports={};vm.runInNewContext(output,{exports,setTimeout,clearTimeout,...globals});return exports;
 }
 function mapFixture(preloaded=false){
  const scripts=[],window={};let calls=0,mounted=false,ready;

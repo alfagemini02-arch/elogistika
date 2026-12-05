@@ -64,6 +64,15 @@ BEGIN
  PERFORM pg_temp.expect_error(format('SELECT accept_dispatch_offer(%L,%L,%L,2)',quoted_booking,driver,gen_random_uuid()),'FORBIDDEN');
  PERFORM accept_dispatch_offer(quoted_booking,shipper,gen_random_uuid(),2);
  PERFORM pg_temp.check_true((SELECT status='accepted' AND quote->>'price'='150000' FROM bookings WHERE id=quoted_booking),'counter terms are agreed and retained');
+ event:=gen_random_uuid();
+ PERFORM add_logistics_record(event,quoted_booking,driver,'payment','{"amount":50000}'::jsonb);
+ PERFORM add_logistics_record(event,quoted_booking,driver,'payment','{"amount":50000}'::jsonb);
+ PERFORM pg_temp.check_true((SELECT count(*)=1 FROM trip_records WHERE booking_id=quoted_booking AND kind='payment'),'payment retry is idempotent');
+ PERFORM pg_temp.expect_error(format('SELECT add_logistics_record(%L,%L,%L,%L,%L::jsonb)',gen_random_uuid(),quoted_booking,driver,'payment','{"amount":100001}'),'CONFLICT');
+ PERFORM pg_temp.expect_error(format('SELECT add_logistics_record(%L,%L,%L,%L,%L::jsonb)',gen_random_uuid(),quoted_booking,shipper,'payment','{"amount":1}'),'FORBIDDEN');
+ PERFORM add_logistics_record(gen_random_uuid(),quoted_booking,driver,'wait_start','{"stop":0}');
+ PERFORM pg_temp.expect_error(format('SELECT add_logistics_record(%L,%L,%L,%L,%L::jsonb)',gen_random_uuid(),quoted_booking,driver,'wait_start','{"stop":0}'),'CONFLICT');
+ PERFORM add_logistics_record(gen_random_uuid(),quoted_booking,driver,'wait_end','{"stop":0}');
  PERFORM pg_temp.check_true(NOT edit_dispatch_listing(truck,driver,0,now(),NULL,''),'active agreement protects listing edits');
  PERFORM change_booking(quoted_booking,driver,'loaded',gen_random_uuid());
  INSERT INTO trip_handover_codes(booking_id,code_hash) VALUES(quoted_booking,'test-code-hash');
@@ -78,6 +87,11 @@ BEGIN
  PERFORM offer_booking(multi_booking,shipper,multi,truck);
  PERFORM change_booking(multi_booking,driver,'accepted',gen_random_uuid());
  PERFORM pg_temp.check_true((SELECT free_weight=2 FROM listings WHERE id=truck),'multi-lot reserve');
+ PERFORM pg_temp.expect_error(format('SELECT add_logistics_record(%L,%L,%L,%L,%L::jsonb)',gen_random_uuid(),multi_booking,stranger,'picked','{"lot":0}'),'FORBIDDEN');
+ PERFORM pg_temp.expect_error(format('SELECT add_logistics_record(%L,%L,%L,%L,%L::jsonb)',gen_random_uuid(),multi_booking,shipper,'dropped','{"lot":0}'),'CONFLICT');
+ PERFORM add_logistics_record(gen_random_uuid(),multi_booking,driver,'picked','{"lot":0}');
+ PERFORM add_logistics_record(gen_random_uuid(),multi_booking,shipper,'dropped','{"lot":0}');
+ PERFORM pg_temp.expect_error(format('UPDATE bookings SET status=%L WHERE id=%L','delivered',multi_booking),'LOTS_INCOMPLETE');
  PERFORM change_booking(multi_booking,shipper,'cancelled',gen_random_uuid());
  UPDATE listings SET cargo_lots=jsonb_set(cargo_lots,'{0,dropoff_stop}','2') WHERE id=multi;
  PERFORM pg_temp.check_true(NOT route_capacity_available(multi,truck),'overlapping multi-lot rejected');
