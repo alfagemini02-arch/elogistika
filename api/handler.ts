@@ -9,6 +9,7 @@ import { listingSchema, pointSchema, profileSchema, matchCargo, listingStops, li
 import { demoListings } from '../src/demo.js';
 import { workflowRequest } from '../src/workflowServer.js';
 import { photoSchema, dispatchRequest, flushDispatch, validateTripQuote } from '../src/dispatchServer.js';
+import { verifyOwnSharedContact } from '../server/telegramContact.js';
 type AdminActor={id:string;username:string;name:string;super_admin:boolean};
 const phoneSchema=z.string().trim().regex(/^\+998\d{9}$/,'Telefon +998901234567 shaklida bo‘lsin.');
 const passwordSchema=z.string().min(8).max(128);
@@ -52,7 +53,8 @@ async function limit(sql:DB,key:string,max=60,seconds=60){const rows=await sql`I
 async function readBody(req:IncomingMessage & {body?:unknown},maxBytes=32768) {if(req.body!==undefined){const raw=typeof req.body==='string'?req.body:JSON.stringify(req.body);if(Buffer.byteLength(raw)>maxBytes)fail(413,'So‘rov hajmi juda katta.');return typeof req.body==='string'?JSON.parse(raw):req.body;}let size=0;const parts:Buffer[]=[];for await(const chunk of req){const b=Buffer.from(chunk);size+=b.length;if(size>maxBytes)fail(413,'So‘rov hajmi juda katta.');parts.push(b);}return JSON.parse(Buffer.concat(parts).toString()||'{}');}
 async function session(sql:DB,user:Record<string,unknown>){if(user.suspended)fail(403,'Hisob vaqtincha cheklangan.');const s=newSession();await sql`INSERT INTO sessions(token_hash,user_id) VALUES(${s.hash},${user.id})`;return {user:publicUser(user),token:s.token};}
 async function telegramCall<T=any>(method:string,payload:Record<string,unknown>){const token=process.env.TELEGRAM_BOT_TOKEN;if(!token)fail(503,'Telegram bot tokeni sozlanmagan.');const res=await fetch(`https://api.telegram.org/bot${token}/${method}`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload),signal:AbortSignal.timeout(7000)});const result=await res.json().catch(()=>({ok:false,description:`HTTP ${res.status}`}));if(!res.ok||!result.ok)throw new Error(`Telegram ${method}: ${result.description||res.statusText}`);return result.result as T;}
-const telegramSend=(chatId:number,text:string,markup?:unknown)=>telegramCall('sendMessage',{chat_id:chatId,text,reply_markup:markup});
+type TelegramSentMessage={message_id:number};
+const telegramSend=(chatId:number,text:string,markup?:unknown)=>telegramCall<TelegramSentMessage>('sendMessage',{chat_id:chatId,text,reply_markup:markup});
 const contactKeyboard={keyboard:[[{text:'📱 Telefon raqamimni yuborish',request_contact:true}]],resize_keyboard:true,one_time_keyboard:true,input_field_placeholder:'Telefon raqamingizni tasdiqlang'};
 const removeKeyboard={remove_keyboard:true};
 const roleKeyboard={inline_keyboard:[[{text:'🚚 Haydovchi',callback_data:'role_driver'},{text:'📦 Yuk egasi',callback_data:'role_shipper'}],[{text:'🧭 Dispetcher',callback_data:'role_dispatcher'}]]};
@@ -76,7 +78,15 @@ async function configureTelegramBot(){
  return telegramSetup;
 }
 async function sendBotMenu(chatId:number,name='foydalanuvchi'){await telegramSend(chatId,`Assalomu alaykum, ${name}!\n\nE-Logistika orqali yuk yoki transport toping, e’lonlaringizni boshqaring va reys holatini kuzating.`,botMenuMarkup());}
-function normalizeTelegramPhone(value:unknown){let digits=String(value||'').replace(/\D/g,'');if(digits.length===9)digits='998'+digits;return '+'+digits;}
+type ContactStep='need_phone'|'verify_contact';
+async function promptOwnContact(sql:DB,chatId:number,tgId:number,step:ContactStep,text:string,challengeId?:string|null){
+ const prompt=await telegramSend(chatId,text,contactKeyboard);
+ if(!Number.isSafeInteger(prompt.message_id)||prompt.message_id<=0)throw new Error('Telegram kontakt so\'rovi yaratilmadi.');
+ await sql`INSERT INTO telegram_states(telegram_id,chat_id,step,challenge_id,contact_prompt_message_id)
+  VALUES(${tgId},${chatId},${step},${challengeId||null},${prompt.message_id})
+  ON CONFLICT(telegram_id) DO UPDATE SET chat_id=EXCLUDED.chat_id,step=EXCLUDED.step,
+   challenge_id=EXCLUDED.challenge_id,contact_prompt_message_id=EXCLUDED.contact_prompt_message_id,updated_at=now()`;
+}
 async function sendBotAction(sql:DB,chatId:number,tgId:number,action:string){const users=await sql`SELECT * FROM users WHERE telegram_id=${tgId} AND NOT suspended`;const user=users[0];if(!user?.onboarding_complete){await telegramSend(chatId,'Avval ro‘yxatdan o‘ting: telefon raqamingizni yuboring.',contactKeyboard);return;}if(action==='profile')await telegramSend(chatId,`👤 ${user.name}\n📱 ${user.phone}\n🎯 Rol: ${user.role}\n${user.verified?'✅ Tasdiqlangan':'ℹ️ Hali administrator tasdiqlamagan'}`,botMenuMarkup());else if(action==='listings'){const rows=await sql`SELECT kind,title,origin,destination,status FROM listings WHERE owner_id=${user.id} ORDER BY created_at DESC LIMIT 8`;const text=rows.length?'📦 Oxirgi e’lonlaringiz:\n\n'+rows.map((r:any,i:number)=>`${i+1}. ${r.kind==='truck'?'🚚':'📦'} ${r.title}\n${r.origin} → ${r.destination} · ${r.status}`).join('\n\n'):'Sizda hali e’lon yo‘q.';await telegramSend(chatId,text,botMenuMarkup());}else if(action==='gps')await telegramSend(chatId,'📍 GPS ishlatish:\n1. Mini App ichida transport e’lonini yarating.\n2. Reyslarim bo‘limida “GPS ulash”ni bosing.\n3. Shu chatga Telegram “Jonli joylashuv” yuboring.',botMenuMarkup());else if(action==='app')await telegramSend(chatId,'E-Logistika Mini App’ni oching:',botMenuMarkup());else await telegramSend(chatId,'E-Logistika yordam:\n/start — bosh menyu\n/app — ilovani ochish\n/profile — profil\n/listings — e’lonlarim\n/help — yordam',botMenuMarkup());}
 async function webhook(req:IncomingMessage,sql:DB,body:any){
  if(!process.env.TELEGRAM_WEBHOOK_SECRET||req.headers['x-telegram-bot-api-secret-token']!==process.env.TELEGRAM_WEBHOOK_SECRET)fail(403,'Webhook imzosi noto‘g‘ri.');
@@ -94,14 +104,36 @@ async function webhook(req:IncomingMessage,sql:DB,body:any){
   const tgId=Number(m.from.id),chatId=Number(m.chat.id),text=String(m.text||'').trim();
   if(text.startsWith('/start')){
    const start=text.split(/\s+/,2)[1]||'';
-   if(start.startsWith('verify_')){const raw=start.slice(7),rows=await sql`SELECT id FROM phone_verifications WHERE link_token_hash=${digest(raw)} AND used_at IS NULL AND expires_at>now()`;if(!rows.length){await telegramSend(chatId,'Tasdiqlash havolasi eskirgan yoki noto‘g‘ri. Saytdan yangi kod so‘rang.',removeKeyboard);return {ok:true};}await sql`INSERT INTO telegram_states(telegram_id,chat_id,step,challenge_id) VALUES(${tgId},${chatId},'verify_contact',${rows[0].id}) ON CONFLICT(telegram_id) DO UPDATE SET chat_id=EXCLUDED.chat_id,step=EXCLUDED.step,challenge_id=EXCLUDED.challenge_id,updated_at=now()`;await telegramSend(chatId,'Web ro‘yxatdan o‘tishni tasdiqlash uchun pastdagi tugma orqali aynan o‘zingizning telefon raqamingizni yuboring.',contactKeyboard);return {ok:true};}
+   if(start.startsWith('verify_')){
+    const raw=start.slice(7),rows=await sql`SELECT id FROM phone_verifications WHERE link_token_hash=${digest(raw)} AND used_at IS NULL AND expires_at>now()`;
+    if(!rows.length){await telegramSend(chatId,'Tasdiqlash havolasi eskirgan yoki noto‘g‘ri. Saytdan yangi kod so‘rang.',removeKeyboard);return {ok:true};}
+    await promptOwnContact(sql,chatId,tgId,'verify_contact','Web ro‘yxatdan o‘tishni tasdiqlash uchun faqat pastdagi «Telefon raqamimni yuborish» tugmasini bosing. Boshqa shaxs kontakti va qo‘lda yuborilgan raqam qabul qilinmaydi.',String(rows[0].id));
+    return {ok:true};
+   }
     const users=await sql`SELECT * FROM users WHERE telegram_id=${tgId} AND NOT suspended`;if(users[0]?.onboarding_complete){await sendBotMenu(chatId,users[0].name);return {ok:true};}if(users[0]?.phone_verified_at){await sql`INSERT INTO telegram_states(telegram_id,chat_id,step) VALUES(${tgId},${chatId},'need_role') ON CONFLICT(telegram_id) DO UPDATE SET chat_id=EXCLUDED.chat_id,step='need_role',challenge_id=NULL,updated_at=now()`;await telegramSend(chatId,'Telefoningiz tasdiqlangan. Ro‘yxatdan o‘tishni yakunlash uchun rolingizni tanlang.',roleKeyboard);return {ok:true};}
-   await sql`INSERT INTO telegram_states(telegram_id,chat_id,step) VALUES(${tgId},${chatId},'need_phone') ON CONFLICT(telegram_id) DO UPDATE SET chat_id=EXCLUDED.chat_id,step='need_phone',challenge_id=NULL,updated_at=now()`;
-   await telegramSend(chatId,'E-Logistika ro‘yxatdan o‘tishi 2 qadamdan iborat.\n\n1️⃣ Telefon raqamingizni pastdagi tugma orqali yuboring.\n2️⃣ Ism va familiyangizni yozing.',contactKeyboard);return {ok:true};
+   await promptOwnContact(sql,chatId,tgId,'need_phone','E-Logistika ro‘yxatdan o‘tishi 2 qadamdan iborat.\n\n1️⃣ Pastdagi tugma orqali aynan o‘zingizning telefon raqamingizni yuboring.\n2️⃣ Ism va familiyangizni yozing.\n\nBoshqa shaxs kontakti qabul qilinmaydi.');return {ok:true};
   }
   const stateRows=await sql`SELECT * FROM telegram_states WHERE telegram_id=${tgId}`;const state=stateRows[0];
-  if(m.contact){if(Number(m.contact.user_id)!==tgId){await telegramSend(chatId,'Faqat o‘zingizning Telegram telefon raqamingizni yuboring.',contactKeyboard);return {ok:true};}const phone=normalizeTelegramPhone(m.contact.phone_number);if(!/^\+998\d{9}$/.test(phone)){await telegramSend(chatId,'Hozircha faqat +998 formatidagi O‘zbekiston raqamlari qo‘llanadi.',contactKeyboard);return {ok:true};}
-   if(state?.step==='verify_contact'&&state.challenge_id){const challenges=await sql`SELECT * FROM phone_verifications WHERE id=${state.challenge_id} AND used_at IS NULL AND expires_at>now()`;const challenge=challenges[0];if(!challenge||challenge.phone!==phone){await telegramSend(chatId,'Yuborilgan raqam saytda kiritilgan raqam bilan mos emas.',contactKeyboard);return {ok:true};}const code=String(randomInt(100000,1000000));await sql`UPDATE phone_verifications SET code_hash=${digest(`${challenge.id}:${code}`)},telegram_id=${tgId},chat_id=${chatId},code_expires_at=now()+interval '10 minutes',attempts=0 WHERE id=${challenge.id}`;await sql`DELETE FROM telegram_states WHERE telegram_id=${tgId}`;await telegramSend(chatId,`✅ Telefon tasdiqlandi.\n\nE-Logistika saytidagi tasdiqlash kodi: ${code}\n\nKod 10 daqiqa amal qiladi. Uni hech kimga bermang.`,removeKeyboard);return {ok:true};}
+  if(m.contact){
+   if(!body.message||!state||!['need_phone','verify_contact'].includes(String(state.step))){await telegramSend(chatId,'Kontakt faqat ro‘yxatdan o‘tish jarayonida qabul qilinadi. Saytdagi «Telegram botni ochish» tugmasidan qayta boshlang.',removeKeyboard);return {ok:true};}
+   const checked=verifyOwnSharedContact(m,Number(state.contact_prompt_message_id));
+   if(!checked.ok){
+    const reason=checked.reason==='invalid-phone'?'Hozircha faqat +998 formatidagi O‘zbekiston raqamlari qo‘llanadi.':'Boshqa odam kontakti, yo‘naltirilgan kontakt yoki qo‘lda yuborilgan raqam qabul qilinmaydi.';
+    await promptOwnContact(sql,chatId,tgId,state.step,`${reason}\n\nFaqat pastdagi «Telefon raqamimni yuborish» tugmasini bosing.`,state.challenge_id?String(state.challenge_id):null);
+    return {ok:true};
+   }
+   const phone=checked.phone;
+   if(state.step==='verify_contact'&&state.challenge_id){
+    const code=String(randomInt(100000,1000000)),challengeId=String(state.challenge_id);
+    const claimed=await sql`UPDATE phone_verifications
+     SET code_hash=${digest(`${challengeId}:${code}`)},telegram_id=${tgId},chat_id=${chatId},code_expires_at=now()+interval '10 minutes',attempts=0
+     WHERE id=${challengeId} AND phone=${phone} AND telegram_id IS NULL AND used_at IS NULL AND expires_at>now()
+     RETURNING id`;
+    if(!claimed.length){await promptOwnContact(sql,chatId,tgId,'verify_contact','Kontakt saytda kiritilgan raqamga mos emas yoki tasdiqlash havolasi eskirgan. Saytdan yangi havola olib, faqat o‘z raqamingizni yuboring.',challengeId);return {ok:true};}
+    await sql`DELETE FROM telegram_states WHERE telegram_id=${tgId}`;
+    await telegramSend(chatId,`✅ Telefon tasdiqlandi.\n\nE-Logistika saytidagi tasdiqlash kodi: ${code}\n\nKod 10 daqiqa amal qiladi. Uni hech kimga bermang.`,removeKeyboard);return {ok:true};
+   }
+   if(state.step!=='need_phone'){await telegramSend(chatId,'Kontaktni qabul qilish holati eskirgan. /start orqali qayta boshlang.',removeKeyboard);return {ok:true};}
    const byPhone=await sql`SELECT * FROM users WHERE phone=${phone}`;const byTelegram=await sql`SELECT * FROM users WHERE telegram_id=${tgId}`;if(byPhone[0]?.telegram_id&&Number(byPhone[0].telegram_id)!==tgId){await telegramSend(chatId,'Bu telefon boshqa Telegram hisobiga ulangan. Administratorga murojaat qiling.',removeKeyboard);return {ok:true};}if(byPhone[0]&&byTelegram[0]&&byPhone[0].id!==byTelegram[0].id){await telegramSend(chatId,'Telefon va Telegram hisoblari turli profillarga ulangan. Administratorga murojaat qiling.',removeKeyboard);return {ok:true};}
    if(byPhone[0])await sql`UPDATE users SET telegram_id=${tgId},telegram_username=${m.from.username||null},phone_verified_at=now() WHERE id=${byPhone[0].id}`;
    else if(byTelegram[0])await sql`UPDATE users SET phone=${phone},phone_verified_at=now(),telegram_username=${m.from.username||null} WHERE id=${byTelegram[0].id}`;

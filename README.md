@@ -66,7 +66,9 @@ E-Logistika/
 │   ├── 008_cargo_lots_and_booking_integrity.sql  Yuk partiyalari
 │   ├── 009_route_guides.sql         Qo‘lda yo‘nalish nuqtalari
 │   ├── 010_read_performance.sql    Qidiruv va reys indekslari
-│   └── 011_trip_workflow.sql      Takliflar, faol reys, xabarlar va sozlamalar
+│   ├── 011_trip_workflow.sql       Takliflar, faol reys, xabarlar va sozlamalar
+│   ├── 012_practical_workflow.sql  Amaliy reys va taklif jarayonlari
+│   └── 013_telegram_self_contact_auth.sql  Faqat shaxsiy Share contact tekshiruvi
 ├── schema.sql           Neon jadvallari, indekslar va tranzaksiyalar
 ├── README.md            Ushbu qo‘llanma
 ├── ARXITEKTURA.md        Ishlash prinsiplari va haqiqiy cheklovlar
@@ -104,7 +106,7 @@ Neon API key’ni `.env`, GitHub kodi yoki chatga yozmang. Uni faqat GitHub Acti
 2. PostgreSQL bazasini tanlang. Vercel funksiyangizga yaqin hudud tanlash kechikishni kamaytiradi.
 3. Neon ichidagi **SQL Editor**ni oching.
 4. Shu papkadagi **schema.sql** faylini oddiy matn muharririda oching. Ichidagi kodni **to‘liq** SQL Editor’ga nusxalang va ishga tushiring.
-5. Keyin `migrations` papkasidagi **002–011** fayllarni raqam tartibida bajaring. Mavjud bazaga faqat hali qo‘llanmagan migratsiyalarni yuboring.
+5. Keyin `migrations` papkasidagi **002–013** fayllarni raqam tartibida bajaring. Mavjud bazaga faqat hali qo‘llanmagan migratsiyalarni yuboring.
 6. Fayllar jadvallar, band qilish funksiyalari, PostGIS kengaytmasi va geografik indekslarni yaratadi. Namuna e’lonlar bazaga qo‘shilmaydi.
 7. Neon’dagi **Connect** oynasidan PostgreSQL connection string’ni oling. Pooling yoqilgan ulanishni tanlashingiz mumkin. Berilgan `sslmode=require` va boshqa parametrlarni olib tashlamang.
 
@@ -220,7 +222,7 @@ Admin panelda umumiy statistika, foydalanuvchilarni tasdiqlash yoki bloklash, se
 
 Vercel Deployment Protection botning webhook so‘rovlarini to‘smasligi kerak. Telegram ulanadigan production sayt tashqi so‘rovlar uchun ochiq bo‘lsin. Preview domenini webhook uchun ishlatmang.
 
-Mini App bot ichidan ochilsa Telegram `initData` serverda tekshiriladi va Telegram profili avtomatik aniqlanadi. Telefon faqat Telegram’ning **kontaktni ulash** tugmasi orqali tasdiqlanadi; oddiy matn ko‘rinishida yuborilgan raqam qabul qilinmaydi. Bir telefon yoki Telegram allaqachon boshqa profilga ulangan bo‘lsa, xavfsizlik uchun avtomatik birlashtirilmaydi.
+Mini App bot ichidan ochilsa Telegram `initData` serverda tekshiriladi va Telegram profili avtomatik aniqlanadi. Telefon faqat bot chiqargan aynan shu **Telefon raqamimni yuborish** tugmasiga javob bo‘lgan shaxsiy kontakt orqali tasdiqlanadi. Server kontakt egasining `user_id` qiymatini xabar yuborgan Telegram foydalanuvchisi bilan va kontakt raqamini saytda kiritilgan raqam bilan solishtiradi. Boshqa shaxs kontakti, yo‘naltirilgan kontakt, qo‘lda yozilgan raqam va eski kontakt so‘roviga javob qabul qilinmaydi. Bir telefon yoki Telegram allaqachon boshqa profilga ulangan bo‘lsa, xavfsizlik uchun avtomatik birlashtirilmaydi.
 
 Telegram orqali birinchi marta ro‘yxatdan o‘tgan foydalanuvchi profilini yakunlagach, oddiy brauzerdan ham kirishi uchun bir martalik majburiy parol oynasi ochiladi. Parol esdan chiqsa, kirish oynasidagi **Parolni unutdingizmi?** tugmasi 10 daqiqalik kodni faqat shu hisobga ulangan Telegram botga yuboradi; muvaffaqiyatli tiklanganda eski sessiyalar yopiladi.
 
@@ -315,7 +317,7 @@ Bu jadval kod holatini bildiradi, testdan o‘tganlikni emas.
 | Xaritadagi yo‘nalish | Maps JS ichki avtomobil marshruti; mavjud xarita kaliti ishlatiladi |
 | Mobil pastki panel, kompyuter paneli, tungi rejim | Yozilgan |
 | Qidiruv, tezkor/kengaytirilgan filtr, saqlangan e’lonlar | Yozilgan |
-| Telefon/parol, Telegram bot kodi va Mini App avtomatik kirishi | Yozilgan; haqiqiy botda sinalmagan |
+| Telefon/parol, Telegram bot kodi va Mini App avtomatik kirishi | Yozilgan; boshqa shaxs/forward/eski kontakt avtomatik testlarda rad etiladi, haqiqiy botda sinalmagan |
 | Profil va uch rol | Yozilgan |
 | Neon bazaga e’lon yaratish, ko‘rish, yopish | Yozilgan |
 | Taklif, ikki tomonlama tasdiq, ortish, yetkazish, bekor qilish | Yozilgan |
@@ -349,7 +351,7 @@ Hujjatlardagi pullik tariflar, 500 foydalanuvchilik marketing rejasi va daromad 
 | Demo ma’lumotlar ko‘rinmoqda | `DATABASE_URL` production muhitiga qo‘shilganini tekshiring va Redeploy qiling |
 | `APP_URL sozlanmagan` | Aniq production URL’ni kiriting va Redeploy qiling |
 | `So‘rov manbasi ruxsat etilmagan` | Brauzerdagi domen `APP_URL` bilan aynan bir xil bo‘lsin |
-| Serverda xatolik | Vercel Function Logs’ni oching va Neon’da `schema.sql` hamda `002–011` migratsiyalari bajarilganini tekshiring |
+| Serverda xatolik | Vercel Function Logs’ni oching va Neon’da `schema.sql` hamda `002–013` migratsiyalari bajarilganini tekshiring |
 | `relation ... does not exist` | Boshqa Neon database/branch’ga ulanmadingizmi? Sxemani aynan ulangan bazada bajaring |
 | `function st_... does not exist` | `schema.sql`ning PostGIS qismini ham bajaring |
 | Build xatosi | Vercel Build Logs’dagi birinchi xato va uning atrofidagi matnni yuboring |
