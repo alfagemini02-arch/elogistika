@@ -53,8 +53,50 @@ async function limit(sql:DB,key:string,max=60,seconds=60){const rows=await sql`I
 async function readBody(req:IncomingMessage & {body?:unknown},maxBytes=32768) {if(req.body!==undefined){const raw=typeof req.body==='string'?req.body:JSON.stringify(req.body);if(Buffer.byteLength(raw)>maxBytes)fail(413,'So‘rov hajmi juda katta.');return typeof req.body==='string'?JSON.parse(raw):req.body;}let size=0;const parts:Buffer[]=[];for await(const chunk of req){const b=Buffer.from(chunk);size+=b.length;if(size>maxBytes)fail(413,'So‘rov hajmi juda katta.');parts.push(b);}return JSON.parse(Buffer.concat(parts).toString()||'{}');}
 async function session(sql:DB,user:Record<string,unknown>){if(user.suspended)fail(403,'Hisob vaqtincha cheklangan.');const s=newSession();await sql`INSERT INTO sessions(token_hash,user_id) VALUES(${s.hash},${user.id})`;return {user:publicUser(user),token:s.token};}
 async function telegramCall<T=any>(method:string,payload:Record<string,unknown>){const token=process.env.TELEGRAM_BOT_TOKEN;if(!token)fail(503,'Telegram bot tokeni sozlanmagan.');const res=await fetch(`https://api.telegram.org/bot${token}/${method}`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload),signal:AbortSignal.timeout(7000)});const result=await res.json().catch(()=>({ok:false,description:`HTTP ${res.status}`}));if(!res.ok||!result.ok)throw new Error(`Telegram ${method}: ${result.description||res.statusText}`);return result.result as T;}
-type TelegramSentMessage={message_id:number};
+type TelegramSentMessage={message_id:number;message_thread_id?:number};
 const telegramSend=(chatId:number,text:string,markup?:unknown)=>telegramCall<TelegramSentMessage>('sendMessage',{chat_id:chatId,text,reply_markup:markup});
+type TelegramDestination={kind:'channel'|'group';chat_id:string;title:string;username?:string|null;enabled:boolean;is_forum:boolean;settings?:Record<string,unknown>};
+const telegramHtml=(value:unknown)=>String(value??'').replace(/[&<>]/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[char]!));
+const telegramOwnerLink=(username:unknown,telegramId:unknown)=>username?`https://t.me/${String(username).replace(/^@/,'')}`:telegramId?`tg://user?id=${String(telegramId)}`:'';
+const telegramMapLink=(point:unknown)=>{const value=point as [number,number]|undefined;return Array.isArray(value)&&value.length===2?`https://yandex.uz/maps/?pt=${value[0]},${value[1]}&z=14&l=map`:'';};
+function telegramListingText(row:Record<string,unknown>,closed=false){
+ const cargo=row.kind==='cargo',price=Number(row.price||0),date=new Intl.DateTimeFormat('uz-UZ',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Tashkent'}).format(new Date(String(row.departure)));
+ const details=cargo?`${Number(row.weight)} t · ${Number(row.volume)} m³`:`${Number(row.weight)} t gacha · ${Number(row.volume)} m³`;
+ return `${cargo?'📦 <b>YANGI YUK</b>':'🚚 <b>BO‘SH TRANSPORT</b>'}\n\n<b>${telegramHtml(row.title)}</b>\n📍 ${telegramHtml(row.origin)}\n🏁 ${telegramHtml(row.destination)}\n\n⚖️ ${telegramHtml(details)}\n🗓 ${telegramHtml(date)}\n💳 ${price?`${new Intl.NumberFormat('uz-UZ').format(price)} so‘m`:'Kelishiladi'}\n👤 ${telegramHtml(row.owner_name)}${row.verified?' · ✅ tasdiqlangan':''}${closed?'\n\n⛔️ <b>E’LON YOPILDI</b>':''}`;
+}
+function telegramListingButtons(row:Record<string,unknown>,destination?:TelegramDestination,closed=false){
+ const appUrl=String(process.env.APP_URL||'').replace(/\/$/,'')+`/?listing=${row.id}`;
+ const owner=telegramOwnerLink(row.telegram_username,row.telegram_id),from=telegramMapLink(row.pickup),to=telegramMapLink(row.dropoff);
+ const first=[...(from?[{text:'📍 Qayerdan',url:from}]:[]),...(to?[{text:'🏁 Qayerga',url:to}]:[])];
+ const second=[...(!closed&&owner?[{text:'💬 Bog‘lanish',url:owner}]:[]),{text:'📲 E’lonni ochish',url:appUrl}];
+ const close=!closed&&destination?.kind==='group'&&destination.settings?.auto_close!==false?[{text:'✅ E’lonni yopish',callback_data:`listing_close:${row.id}`}]:[];
+ return {inline_keyboard:[first,second,close].filter(row=>row.length)};
+}
+async function telegramListingRow(sql:DB,id:string){const rows=await sql`SELECT l.*,u.name owner_name,u.telegram_id,u.telegram_username,u.verified FROM listings l JOIN users u ON u.id=l.owner_id WHERE l.id=${id}`;return rows[0] as Record<string,unknown>|undefined;}
+async function publishTelegramListing(sql:DB,id:string){
+ const row=await telegramListingRow(sql,id);if(!row||row.status!=='active')return;
+ const destinations=await sql`SELECT kind,chat_id::text,title,username,enabled,is_forum,settings FROM telegram_destinations WHERE enabled ORDER BY kind` as unknown as TelegramDestination[];
+ await Promise.all(destinations.map(async destination=>{
+  try{
+   let threadId:number|undefined;
+   if(destination.kind==='group'&&destination.is_forum&&destination.settings?.topics!==false){try{const topic=await telegramCall<{message_thread_id:number}>('createForumTopic',{chat_id:destination.chat_id,name:String(row.title).slice(0,90)});threadId=topic.message_thread_id;}catch(error){console.warn('Telegram forum topic creation failed; posting to the main group instead',{listing:id,error});}}
+   const sent=await telegramCall<TelegramSentMessage>('sendMessage',{chat_id:destination.chat_id,...(threadId?{message_thread_id:threadId}:{}),text:telegramListingText(row),parse_mode:'HTML',link_preview_options:{is_disabled:true},reply_markup:telegramListingButtons(row,destination)});
+   await sql`INSERT INTO telegram_listing_posts(listing_id,destination_kind,chat_id,message_id,thread_id,state) VALUES(${id},${destination.kind},${destination.chat_id},${sent.message_id},${threadId||null},'active') ON CONFLICT(listing_id,destination_kind) DO UPDATE SET chat_id=EXCLUDED.chat_id,message_id=EXCLUDED.message_id,thread_id=EXCLUDED.thread_id,state='active',updated_at=now()`;
+   await sql`UPDATE telegram_destinations SET last_error=NULL,last_posted_at=now(),updated_at=now() WHERE kind=${destination.kind}`;
+  }catch(error){await sql`UPDATE telegram_destinations SET last_error=${String(error instanceof Error?error.message:error).slice(0,500)},updated_at=now() WHERE kind=${destination.kind}`;console.error('Telegram listing publish failed',{listing:id,destination:destination.kind,error});}
+ }));
+}
+async function closeTelegramListingPosts(sql:DB,id:string){
+ const row=await telegramListingRow(sql,id);if(!row)return;
+ const posts=await sql`SELECT p.destination_kind kind,p.chat_id::text,p.message_id,p.thread_id,d.title,d.username,d.enabled,d.is_forum,d.settings FROM telegram_listing_posts p JOIN telegram_destinations d ON d.kind=p.destination_kind WHERE p.listing_id=${id} AND p.state='active'` as unknown as (TelegramDestination&{message_id:number;thread_id?:number|null})[];
+ for(const post of posts){try{await telegramCall('editMessageText',{chat_id:post.chat_id,message_id:post.message_id,text:telegramListingText(row,true),parse_mode:'HTML',link_preview_options:{is_disabled:true},reply_markup:telegramListingButtons(row,post,true)});if(post.kind==='group'&&post.is_forum&&post.thread_id&&post.settings?.auto_close!==false)await telegramCall('closeForumTopic',{chat_id:post.chat_id,message_thread_id:post.thread_id});}catch(error){console.error('Telegram listing close sync failed',{listing:id,destination:post.kind,error});}}
+ await sql`UPDATE telegram_listing_posts SET state='closed',updated_at=now() WHERE listing_id=${id}`;
+}
+async function refreshTelegramListingPosts(sql:DB,id:string){
+ const row=await telegramListingRow(sql,id);if(!row)return;
+ const posts=await sql`SELECT p.destination_kind kind,p.chat_id::text,p.message_id,p.thread_id,d.title,d.username,d.enabled,d.is_forum,d.settings FROM telegram_listing_posts p JOIN telegram_destinations d ON d.kind=p.destination_kind WHERE p.listing_id=${id} AND p.state='active'` as unknown as (TelegramDestination&{message_id:number;thread_id?:number|null})[];
+ for(const post of posts){try{await telegramCall('editMessageText',{chat_id:post.chat_id,message_id:post.message_id,text:telegramListingText(row),parse_mode:'HTML',link_preview_options:{is_disabled:true},reply_markup:telegramListingButtons(row,post)});}catch(error){console.error('Telegram listing refresh failed',{listing:id,destination:post.kind,error});}}
+}
 const contactKeyboard={keyboard:[[{text:'📱 Telefon raqamimni yuborish',request_contact:true}]],resize_keyboard:true,one_time_keyboard:true,input_field_placeholder:'Telefon raqamingizni tasdiqlang'};
 const removeKeyboard={remove_keyboard:true};
 const roleKeyboard={inline_keyboard:[[{text:'🚚 Haydovchi',callback_data:'role_driver'},{text:'📦 Yuk egasi',callback_data:'role_shipper'}],[{text:'🧭 Dispetcher',callback_data:'role_dispatcher'}]]};
@@ -69,7 +111,8 @@ async function configureTelegramBot(){
   await telegramCall('setWebhook',{url:root+'/api?action=telegram-webhook',secret_token:secret,allowed_updates:['message','edited_message','callback_query'],drop_pending_updates:false});
   await Promise.all([
    telegramCall('setChatMenuButton',{menu_button:{type:'web_app',text:'E-Logistika',web_app:{url:root}}}),
-   telegramCall('setMyCommands',{commands:[{command:'start',description:'Ro‘yxatdan o‘tish va bosh menyu'},{command:'app',description:'E-Logistika Mini App’ni ochish'},{command:'profile',description:'Profilim'},{command:'listings',description:'E’lonlarim'},{command:'help',description:'Yordam'}]}),
+   telegramCall('setMyCommands',{scope:{type:'all_private_chats'},commands:[{command:'start',description:'Ro‘yxatdan o‘tish va bosh menyu'},{command:'app',description:'E-Logistika Mini App’ni ochish'},{command:'profile',description:'Profilim'},{command:'listings',description:'E’lonlarim'},{command:'help',description:'Yordam'}]}),
+   telegramCall('setMyCommands',{scope:{type:'all_group_chats'},commands:[{command:'latest',description:'Oxirgi 5 ta faol e’lon'},{command:'stats',description:'Platforma statistikasi'},{command:'rules',description:'Guruh qoidalari'}]}),
    telegramCall('setMyDescription',{description:'O‘zbekiston bo‘ylab yuk va transport topish, e’lon joylash va reyslarni boshqarish.'}),
    telegramCall('setMyShortDescription',{short_description:'Yukingizga yo‘l toping.'})
   ]);
@@ -94,14 +137,44 @@ async function webhook(req:IncomingMessage,sql:DB,body:any){
  const fresh=await sql`INSERT INTO telegram_updates(update_id) VALUES(${updateId}) ON CONFLICT DO NOTHING RETURNING update_id`;if(!fresh.length)return {ok:true};
  try{
   const callback=body.callback_query;
-  if(callback?.from?.id&&callback.message?.chat?.type==='private'){
-   await telegramCall('answerCallbackQuery',{callback_query_id:callback.id});const chatId=Number(callback.message.chat.id),tgId=Number(callback.from.id),action=String(callback.data||'');
+   if(callback?.from?.id&&callback.message?.chat){
+    const chatId=Number(callback.message.chat.id),tgId=Number(callback.from.id),action=String(callback.data||'');
+    if(action.startsWith('listing_close:')){
+     const parsed=z.uuid().safeParse(action.slice(14));
+     if(!parsed.success){await telegramCall('answerCallbackQuery',{callback_query_id:callback.id,text:'E’lon havolasi noto‘g‘ri.',show_alert:true});return {ok:true};}
+     const rows=await sql`SELECT l.owner_id FROM listings l JOIN users u ON u.id=l.owner_id WHERE l.id=${parsed.data} AND u.telegram_id=${tgId}`;
+     if(!rows.length){await telegramCall('answerCallbackQuery',{callback_query_id:callback.id,text:'Faqat e’lon egasi yopishi mumkin.',show_alert:true});return {ok:true};}
+     await sql`SELECT close_listing(${parsed.data},${rows[0].owner_id})`;await closeTelegramListingPosts(sql,parsed.data);
+     await telegramCall('answerCallbackQuery',{callback_query_id:callback.id,text:'E’lon yopildi.'});return {ok:true};
+    }
+    await telegramCall('answerCallbackQuery',{callback_query_id:callback.id});
+    if(callback.message.chat.type!=='private')return {ok:true};
    if(action.startsWith('role_')){const role=action.slice(5);if(!['driver','shipper','dispatcher'].includes(role)){await telegramSend(chatId,'Rol noto‘g‘ri tanlandi. /start orqali qayta urinib ko‘ring.');return {ok:true};}const states=await sql`SELECT step FROM telegram_states WHERE telegram_id=${tgId}`;if(states[0]?.step!=='need_role'){await telegramSend(chatId,'Bu rol tanlovi eskirgan. /start orqali profilingizni tekshiring.');return {ok:true};}const rows=await sql`UPDATE users SET role=${role},onboarding_complete=true WHERE telegram_id=${tgId} AND phone_verified_at IS NOT NULL RETURNING *`;if(!rows.length){await telegramSend(chatId,'Avval telefon raqamingizni tasdiqlang.',contactKeyboard);return {ok:true};}await sql`DELETE FROM telegram_states WHERE telegram_id=${tgId}`;await sendBotMenu(chatId,rows[0].name);return {ok:true};}
    await sendBotAction(sql,chatId,tgId,action);
    return {ok:true};
   }
-  const m=body.message||body.edited_message;if(!m?.from?.id||m.chat?.type!=='private')return {ok:true};
-  const tgId=Number(m.from.id),chatId=Number(m.chat.id),text=String(m.text||'').trim();
+   const m=body.message||body.edited_message;if(!m?.from?.id)return {ok:true};
+   const tgId=Number(m.from.id),chatId=Number(m.chat.id),text=String(m.text||'').trim();
+   if(['group','supergroup'].includes(String(m.chat?.type))){
+    if(!text.startsWith('/'))return {ok:true};
+    const linked=await sql`SELECT settings FROM telegram_destinations WHERE kind='group' AND chat_id=${String(chatId)}::bigint AND enabled`;
+    if(!linked.length)return {ok:true};
+    const command=text.split(/[@\s]/,1)[0].toLowerCase(),thread=m.message_thread_id?{message_thread_id:Number(m.message_thread_id)}:{};
+    if(command==='/latest'){
+     const rows=await sql`SELECT l.id,l.kind,l.title,l.origin,l.destination,l.weight,l.price FROM listings l WHERE l.status='active' AND l.expires_at>now() ORDER BY l.created_at DESC LIMIT 5`;
+     const message=rows.length?'<b>🔥 Oxirgi faol e’lonlar</b>\n\n'+rows.map((row:any,index:number)=>`${index+1}. ${row.kind==='cargo'?'📦':'🚚'} <b>${telegramHtml(row.title)}</b>\n${telegramHtml(row.origin)} → ${telegramHtml(row.destination)} · ${Number(row.weight)} t${Number(row.price)?` · ${new Intl.NumberFormat('uz-UZ').format(Number(row.price))} so‘m`:''}`).join('\n\n'):'Hozircha faol e’lon yo‘q.';
+     await telegramCall('sendMessage',{chat_id:chatId,...thread,text:message,parse_mode:'HTML',link_preview_options:{is_disabled:true}});return {ok:true};
+    }
+    if(command==='/stats'){
+     const rows=await sql`SELECT count(*) FILTER(WHERE kind='cargo') cargo,count(*) FILTER(WHERE kind='truck') trucks FROM listings WHERE status='active' AND expires_at>now()`;const trips=await sql`SELECT count(*) total FROM bookings WHERE status IN('accepted','loaded')`;
+     await telegramCall('sendMessage',{chat_id:chatId,...thread,text:`<b>📊 E-Logistika hozir</b>\n\n📦 Faol yuklar: <b>${rows[0]?.cargo||0}</b>\n🚚 Bo‘sh transportlar: <b>${rows[0]?.trucks||0}</b>\n🤝 Jarayondagi reyslar: <b>${trips[0]?.total||0}</b>`,parse_mode:'HTML'});return {ok:true};
+    }
+    if(command==='/rules'){
+     await telegramCall('sendMessage',{chat_id:chatId,...thread,text:'<b>🛡 Guruh qoidalari</b>\n\n1. Shaxsiy karta, SMS kod yoki parol yubormang.\n2. Narx, vaqt va yuk holatini ikki tomon aniq kelishsin.\n3. Shubhali e’lonni ilovadagi “Shikoyat” orqali yuboring.\n4. E’lon tugagach egasi “E’lonni yopish” tugmasini bossin.',parse_mode:'HTML'});return {ok:true};
+    }
+    return {ok:true};
+   }
+   if(m.chat?.type!=='private')return {ok:true};
   if(text.startsWith('/start')){
    const start=text.split(/\s+/,2)[1]||'';
    if(start.startsWith('verify_')){
@@ -117,7 +190,7 @@ async function webhook(req:IncomingMessage,sql:DB,body:any){
   if(m.contact){
    if(!body.message||!state||!['need_phone','verify_contact'].includes(String(state.step))){await telegramSend(chatId,'Kontakt faqat ro‘yxatdan o‘tish jarayonida qabul qilinadi. Saytdagi «Telegram botni ochish» tugmasidan qayta boshlang.',removeKeyboard);return {ok:true};}
    const checked=verifyOwnSharedContact(m,Number(state.contact_prompt_message_id));
-   if(!checked.ok){
+    if(checked.ok===false){
     const reason=checked.reason==='invalid-phone'?'Hozircha faqat +998 formatidagi O‘zbekiston raqamlari qo‘llanadi.':'Boshqa odam kontakti, yo‘naltirilgan kontakt yoki qo‘lda yuborilgan raqam qabul qilinmaydi.';
     await promptOwnContact(sql,chatId,tgId,state.step,`${reason}\n\nFaqat pastdagi «Telefon raqamimni yuborish» tugmasini bosing.`,state.challenge_id?String(state.challenge_id):null);
     return {ok:true};
@@ -462,7 +535,7 @@ export async function handler(req:IncomingMessage & {body?:unknown},res:ServerRe
      const b=z.object({id:z.uuid(),operation:z.literal('close')}).parse(await readBody(req));
      const rows=await sql`SELECT owner_id FROM listings WHERE id=${b.id}`;
      if(!rows.length)fail(404,'E’lon topilmadi.');
-     await sql.transaction([sql`SELECT close_listing(${b.id},${rows[0].owner_id})`,adminAudit(sql,admin,'close','listing',b.id)]);return reply({ok:true});
+      await sql.transaction([sql`SELECT close_listing(${b.id},${rows[0].owner_id})`,adminAudit(sql,admin,'close','listing',b.id)]);await closeTelegramListingPosts(sql,b.id);return reply({ok:true});
     }
     if(action==='admin-bookings'&&method==='PATCH'){
      const b=z.object({id:z.uuid(),operation:z.literal('cancel')}).parse(await readBody(req));
@@ -476,6 +549,31 @@ export async function handler(req:IncomingMessage & {body?:unknown},res:ServerRe
      return reply({ok:true});
     }
     if(action==='admin-bot'&&method==='POST'){telegramSetup=null;const configured=await configureTelegramBot(),info=await telegramCall<{url:string;pending_update_count:number;last_error_message?:string}>('getWebhookInfo',{});await adminAudit(sql,admin,'configure','telegram');return reply({ok:true,...configured,pending:info.pending_update_count,lastError:info.last_error_message||null});}
+     if(action==='admin-telegram-destinations'&&method==='GET'){
+      const items=await sql`SELECT kind,chat_id::text,title,username,enabled,is_forum,settings,last_error,last_posted_at,updated_at FROM telegram_destinations ORDER BY kind`;
+      return reply({items});
+     }
+     if(action==='admin-telegram-destinations'&&method==='POST'){
+      const b=z.object({kind:z.enum(['channel','group']),chat:z.string().trim().regex(/^(?:@[A-Za-z0-9_]{5,32}|-?\d{5,20})$/),enabled:z.boolean().default(true),topics:z.boolean().default(true),auto_close:z.boolean().default(true)}).parse(await readBody(req));
+      const chat=await telegramCall<{id:number;type:string;title?:string;username?:string;is_forum?:boolean}>('getChat',{chat_id:b.chat});
+      if(b.kind==='channel'&&chat.type!=='channel')fail(400,'Tanlangan manzil Telegram kanal emas.');
+      if(b.kind==='group'&&!['group','supergroup'].includes(chat.type))fail(400,'Tanlangan manzil Telegram guruh emas.');
+      const me=await telegramCall<{id:number;username?:string}>('getMe',{}),member=await telegramCall<{status:string;can_post_messages?:boolean;can_manage_topics?:boolean}>('getChatMember',{chat_id:chat.id,user_id:me.id});
+      if(!['administrator','creator'].includes(member.status))fail(400,'Botni kanal yoki guruhga administrator qilib qo‘shing.');
+      if(b.kind==='channel'&&member.status==='administrator'&&member.can_post_messages===false)fail(400,'Botga kanalda xabar joylash huquqini bering.');
+      if(b.kind==='group'&&chat.is_forum&&b.topics&&member.status==='administrator'&&member.can_manage_topics===false)fail(400,'Forum mavzulari uchun botga mavzularni boshqarish huquqini bering.');
+      const settings={topics:b.kind==='group'&&b.topics,auto_close:b.kind==='group'&&b.auto_close,commands:b.kind==='group'};
+      await sql`INSERT INTO telegram_destinations(kind,chat_id,title,username,enabled,is_forum,settings,updated_by) VALUES(${b.kind},${String(chat.id)}::bigint,${chat.title||chat.username||b.chat},${chat.username||null},${b.enabled},${!!chat.is_forum},${JSON.stringify(settings)}::jsonb,${admin.id}) ON CONFLICT(kind) DO UPDATE SET chat_id=EXCLUDED.chat_id,title=EXCLUDED.title,username=EXCLUDED.username,enabled=EXCLUDED.enabled,is_forum=EXCLUDED.is_forum,settings=EXCLUDED.settings,updated_by=EXCLUDED.updated_by,last_error=NULL,updated_at=now()`;
+      await adminAudit(sql,admin,'connect',`telegram-${b.kind}`,String(chat.id),{title:chat.title||chat.username,is_forum:!!chat.is_forum});return reply({ok:true,chat:{id:String(chat.id),title:chat.title||chat.username||b.chat,type:chat.type,is_forum:!!chat.is_forum}});
+     }
+     if(action==='admin-telegram-destinations'&&method==='DELETE'){
+      const b=z.object({kind:z.enum(['channel','group'])}).parse(await readBody(req));await sql.transaction([sql`DELETE FROM telegram_destinations WHERE kind=${b.kind}`,adminAudit(sql,admin,'disconnect',`telegram-${b.kind}`)]);return reply({ok:true});
+     }
+     if(action==='admin-telegram-test'&&method==='POST'){
+      const b=z.object({kind:z.enum(['channel','group'])}).parse(await readBody(req)),rows=await sql`SELECT kind,chat_id::text,title,username,enabled,is_forum,settings FROM telegram_destinations WHERE kind=${b.kind} AND enabled` as unknown as TelegramDestination[];
+      if(!rows.length)fail(404,'Avval Telegram manzilini ulang va faollashtiring.');const target=rows[0];
+      await telegramCall('sendMessage',{chat_id:target.chat_id,text:`✅ <b>E-Logistika muvaffaqiyatli ulandi</b>\n\n${target.kind==='channel'?'Yangi e’lonlar shu kanalga avtomatik joylanadi.':'Guruhda /latest, /stats va /rules buyruqlari ishlaydi.'}`,parse_mode:'HTML'});await adminAudit(sql,admin,'test',`telegram-${b.kind}`,target.chat_id);return reply({ok:true});
+     }
     if(action==='admin-password'&&method==='PATCH'){
      const b=z.object({current:z.string().max(128),next:strongPasswordSchema}).parse(await readBody(req));
      const rows=await sql`SELECT password_hash FROM admin_accounts WHERE id=${admin.id}`;
@@ -585,14 +683,20 @@ export async function handler(req:IncomingMessage & {body?:unknown},res:ServerRe
     if(action==='listing-replace'){
      const revision=z.object({revision:z.number().int().min(0)}).parse(payload).revision;
      const rows=await sql`SELECT replace_logistics_listing(${b.id},${user.id},${revision},${JSON.stringify({...b,route:r.route,route_kind:'road',distance_km:r.distance_km,handling,private_handling,photos})}::jsonb) item`;
-     return reply({item:ownListing(rows[0].item as Record<string,unknown>)});
+     await refreshTelegramListingPosts(sql,b.id);return reply({item:ownListing(rows[0].item as Record<string,unknown>)});
     }
    const rows=await sql`INSERT INTO listings(id,owner_id,kind,title,origin,destination,pickup,dropoff,position,stops,route_guides,cargo_lots,route,route_kind,distance_km,weight,volume,length,free_weight,free_volume,free_length,body,vehicle,payment,payment_term,price,departure,expires_at,dogruz,urgent,description,plate,loading,temp_min,temp_max,handling,private_handling,photos) VALUES(${b.id},${user.id},${b.kind},${b.title},${b.origin},${b.destination},${JSON.stringify(b.pickup)}::jsonb,${JSON.stringify(b.dropoff)}::jsonb,${JSON.stringify(b.pickup)}::jsonb,${JSON.stringify(b.stops||[{label:b.origin,point:b.pickup,note:''},{label:b.destination,point:b.dropoff,note:''}])}::jsonb,${JSON.stringify(b.route_guides||[])}::jsonb,${JSON.stringify(b.kind==='cargo'?listingLots(b):[])}::jsonb,${JSON.stringify(r.route)}::jsonb,${r.route_kind},${r.distance_km},${b.weight},${b.volume},${b.length},${b.weight},${b.volume},${b.length},${b.body},${b.vehicle},${b.payment},${b.payment_term},${b.price},${b.departure},${expiry},${b.dogruz},${b.urgent},${b.description},${b.plate},${b.loading},${b.temp_min},${b.temp_max},${JSON.stringify(handling)}::jsonb,${JSON.stringify(private_handling)}::jsonb,${JSON.stringify(photos)}::jsonb) ON CONFLICT(id) DO NOTHING RETURNING *`;
     if(!rows.length)fail(409,'E’lon allaqachon yozilgan. Ro‘yxatni yangilang.');
-    await flushDispatch(sql,telegramSend,{listing:b.id});
+    await Promise.allSettled([flushDispatch(sql,telegramSend,{listing:b.id}),publishTelegramListing(sql,b.id)]);
     return reply({item:ownListing(rows[0])},201);
   }
-  if(action==='close'&&method==='POST'){const b=z.object({id:z.uuid()}).parse(await readBody(req));await sql`SELECT close_listing(${b.id},${user.id})`;return reply({ok:true});}
+   if(action==='close'&&method==='POST'){const b=z.object({id:z.uuid()}).parse(await readBody(req));await sql`SELECT close_listing(${b.id},${user.id})`;await closeTelegramListingPosts(sql,b.id);return reply({ok:true});}
+   if(action==='telegram-contact'&&method==='GET'){
+    await limit(sql,'telegram-contact:'+user.id,80,3600);const id=uid(url.searchParams.get('id'));
+    const rows=await sql`SELECT u.telegram_id,u.telegram_username FROM listings l JOIN users u ON u.id=l.owner_id WHERE l.id=${id} AND NOT u.suspended`;
+    if(!rows.length)fail(404,'E’lon egasi topilmadi.');const link=telegramOwnerLink(rows[0].telegram_username,rows[0].telegram_id);
+    if(!link)fail(409,'E’lon egasining Telegram profili ulanmagan.');return reply({telegram_link:link});
+   }
   if(action==='contact'&&method==='GET'){
    await limit(sql,'contact:'+user.id,40,3600);
    const id=uid(url.searchParams.get('id'));

@@ -174,6 +174,8 @@ await client.query('SELECT stops,route_guides,cargo_lots,handling,private_handli
 await client.query('SELECT quote,amendment,terms_revision,cancellation_reason FROM bookings LIMIT 0');
 await client.query('SELECT user_id,vehicle,route_alert,notify_trips FROM logistics_preferences LIMIT 0');
 await client.query('SELECT id FROM trip_notifications LIMIT 0');
+await client.query('SELECT kind,chat_id,settings FROM telegram_destinations LIMIT 0');
+await client.query('SELECT listing_id,destination_kind,message_id FROM telegram_listing_posts LIMIT 0');
 console.log('Neon database sxemasi yangilandi va tekshirildi.');
 }
 if (!vercelBuild) {

@@ -12,6 +12,8 @@
 .dedicated-map .search-content>*{flex-shrink:0;min-width:0}
 .dedicated-map .quick-filters{flex-wrap:wrap;gap:5px;margin:14px 18px 0}
 .dedicated-map .quick-filters>button{padding:8px}
+.mobile-map-actions,.mobile-map-panel-close{display:none}
+.detail-secondary-actions{display:flex;gap:8px;padding:0 18px 14px}.detail-secondary-actions>*{flex:1}.telegram-contact{white-space:nowrap}.owner-listing-label{font-size:12px;color:var(--muted);font-weight:700}
 .map-feed-summary{margin:14px 18px 0;border-top:1px solid var(--border);padding-top:12px;font-size:12px;line-height:1.5}
 .map-feed-summary>span{font-weight:750;color:var(--text)}.map-feed-summary p{margin-top:6px;color:var(--muted);font-size:11px}
 .map-feed-summary>div{display:flex;justify-content:space-between;gap:12px}.map-feed-summary .text-button{font-size:11px}
@@ -71,9 +73,15 @@
  .dedicated-list .search-content{display:flex;overflow:hidden}
  .dedicated-list .results-list{overflow:auto;flex:1;padding:0 12px}
  .dedicated-list .listing-meta{font-size:12px}
- .dedicated-map .search-panel{top:12px;left:12px;bottom:auto;width:calc(100% - 75px);max-height:40%;height:auto;border-radius:12px;transform:none}
- .dedicated-map .search-panel.has-selection{display:none}
- .dedicated-map .route-inputs{display:none}
+ .dedicated-map .search-panel{display:none;top:auto;left:12px;right:12px;bottom:12px;width:auto;max-height:min(68%,560px);height:auto;border-radius:18px;transform:none;z-index:18;box-shadow:0 16px 45px #112d4f38}
+ .dedicated-map .search-panel.mobile-open{display:flex}
+ .dedicated-map .search-panel.has-selection:not(.mobile-open){display:none}
+ .dedicated-map .route-inputs{display:grid;grid-template-columns:1fr;gap:8px}.dedicated-map .swap-button{display:none}
+ .dedicated-map .search-heading{display:flex;align-items:flex-start;padding:14px 16px 0}.dedicated-map .search-heading h1{font-size:18px}.dedicated-map .search-heading p{font-size:11px}.mobile-map-panel-close{display:grid;flex:0 0 auto}
+ .mobile-map-actions{position:absolute;display:flex;flex-direction:column;gap:8px;left:12px;top:12px;z-index:12}
+ .mobile-map-actions button{position:relative;width:54px;min-height:54px;padding:6px 3px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;border:1px solid var(--border);border-radius:14px;background:var(--surface);color:var(--text);box-shadow:0 5px 18px #15365f22;font-size:9px;font-weight:750}
+ .mobile-map-actions button.active{background:var(--green);border-color:var(--green);color:#fff}.mobile-map-actions button b{position:absolute;right:-3px;top:-4px;display:grid;place-items:center;min-width:19px;height:19px;padding:0 4px;border-radius:10px;background:#ef7b16;color:#fff;font-size:10px}
+ .dedicated-map .map-status{display:none}
  .dedicated-map .kind-tabs{margin:0 12px}.dedicated-map .quick-filters{margin:10px 12px 0;gap:4px}.dedicated-map .quick-filters>button{font-size:10px;padding:7px 5px}
  .map-feed-summary{margin:10px 12px 0;padding-top:8px;font-size:11px}.map-feed-summary>div{flex-wrap:wrap;gap:0 10px}
  .map-listing-card{left:12px;right:12px;bottom:28px;width:auto;max-height:48%;padding:13px 15px;border-radius:14px}
@@ -89,6 +97,7 @@
  .dedicated-list .results-list{overflow:visible}
  .dedicated-list .route-inputs{display:grid}
  .dedicated-list .search-heading{display:block}
+ .detail-secondary-actions{padding:0 12px 12px;flex-direction:column}.detail-secondary-actions>*{width:100%}.detail-bottom{gap:8px}.detail-bottom .telegram-contact{min-height:46px}
 }
 
 /* Avtomobil yo‘li bo‘yicha sodda, ko‘p nuqtali marshrut tahrirlash */

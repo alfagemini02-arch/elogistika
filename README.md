@@ -4,13 +4,13 @@
 
 E’lon bo‘yicha shaxsiy savol-javob, garaj, saqlangan manzillar, hamkorlar va takroriy tashuv shablonlari mavjud. Moslashtirishda foydalanuvchi o‘z e’lonini tanlaydi. Faol reys kartochkasida yuk partiyalari, kutish vaqti, haydovchi qayd qilgan to‘lovlar, hujjat rasmlari va administratorga murojaatlar ko‘rsatiladi. To‘lov qaydi bank o‘tkazmasi emas.
 
-Ushbu funksiyalar `012_practical_workflow.sql` migratsiyasini talab qiladi. To‘xtab qolgan, sintaktik jihatdan bajarilmaydigan 012 fayl yakunlandi; oldingi 001–011 migratsiyalar o‘zgartirilmadi. Migratsiyalarni toza PostGIS bazasida `.github/workflows/verify.yml` tekshiradi. Production bazaga ushbu ish davomida ulanish yoki migratsiya bajarilmadi.
+Ushbu funksiyalar `012_practical_workflow.sql`, `013_telegram_self_contact_auth.sql` va `014_telegram_community.sql` migratsiyalarini talab qiladi. Oldingi migratsiyalar o‘zgartirilmadi. Migratsiyalarni toza PostGIS bazasida `.github/workflows/verify.yml` tekshiradi. Production bazaga ushbu ish davomida ulanish yoki migratsiya bajarilmadi.
 
 Yakunlangan qismlar: qadoq vazni/hajmi hisoblagichi, bir yuk bo‘yicha takliflarni solishtirish, mos e’lon yaratishga o‘tish, admin murojaat shakli. Telefon orqali kirish maydoni, tahrirlashda vaqt oralig‘ini saqlash, reys qaydlarida buyurtma holatini ajratish, to‘lovni qayta yuborishdagi takrorlanish va kutish qaydlarining takrorlanishi tuzatildi.
 
 Yangi marshrutlar OSRM server so‘rovi orqali olinadi va foydalanuvchiga bog‘langan, bir soatlik HMAC token bilan tasdiqlanadi. Yandex v3 xaritani ko‘rsatadi; eski approximate e’lon uchun Yandex 2.1 yordamchi marshruti saqlangan. `ARXITEKTURA.md`dagi eski Yandex-only tavsif yangi e’lon oqimiga tatbiq etilmaydi.
 
-Tashqi sozlamalar: Neon’da 012 gacha barcha migratsiyalar; Vercel’da DATABASE_URL, APP_URL, ROUTING_SIGNING_SECRET, kerak bo‘lsa ROUTING_BASE_URL; xarita uchun VITE_YANDEX_MAPS_API_KEY va manzil qidiruvi uchun YANDEX_GEOCODER_API_KEY; Telegram uchun bot/webhook sozlamalari va qayta yuborish vazifasi uchun CRON_SECRET. Mavjud cron kuniga bir marta ishlaydi; shu sabab muvaffaqiyatsiz Telegram xabari keyingi API chaqiruvi yoki cron paytida qayta uriniladi.
+Tashqi sozlamalar: Neon’da 014 gacha barcha migratsiyalar; Vercel’da DATABASE_URL, APP_URL, ROUTING_SIGNING_SECRET, kerak bo‘lsa ROUTING_BASE_URL; xarita uchun VITE_YANDEX_MAPS_API_KEY va manzil qidiruvi uchun YANDEX_GEOCODER_API_KEY; Telegram uchun bot/webhook sozlamalari va qayta yuborish vazifasi uchun CRON_SECRET. Kanal va guruh Admin panel → Tizim sozlamalari orqali ulanadi; bot ularda administrator bo‘lishi kerak.
 
 Mahalliy tekshiruv: npm registry DNS orqali ochilmagani uchun `npm ci` yakunlanmadi. Boshqa mahalliy loyihadagi mavjud kutubxonalar bilan testlar va `scripts/check-local.cjs` yordamchi tekshiruvi bajarildi. Bu yordamchi tekshiruv Neon/Dexie uchun soddalashtirilgan turlardan foydalanadi; lockfile bo‘yicha to‘liq `npm ci`, `npm test`, `npm run build` va PostGIS regressiyasi CI’da bajarilishi kerak.
 
@@ -68,7 +68,8 @@ E-Logistika/
 │   ├── 010_read_performance.sql    Qidiruv va reys indekslari
 │   ├── 011_trip_workflow.sql       Takliflar, faol reys, xabarlar va sozlamalar
 │   ├── 012_practical_workflow.sql  Amaliy reys va taklif jarayonlari
-│   └── 013_telegram_self_contact_auth.sql  Faqat shaxsiy Share contact tekshiruvi
+│   ├── 013_telegram_self_contact_auth.sql  Faqat shaxsiy Share contact tekshiruvi
+│   └── 014_telegram_community.sql  Kanal, guruh va e’lon xabarlari
 ├── schema.sql           Neon jadvallari, indekslar va tranzaksiyalar
 ├── README.md            Ushbu qo‘llanma
 ├── ARXITEKTURA.md        Ishlash prinsiplari va haqiqiy cheklovlar
@@ -106,7 +107,7 @@ Neon API key’ni `.env`, GitHub kodi yoki chatga yozmang. Uni faqat GitHub Acti
 2. PostgreSQL bazasini tanlang. Vercel funksiyangizga yaqin hudud tanlash kechikishni kamaytiradi.
 3. Neon ichidagi **SQL Editor**ni oching.
 4. Shu papkadagi **schema.sql** faylini oddiy matn muharririda oching. Ichidagi kodni **to‘liq** SQL Editor’ga nusxalang va ishga tushiring.
-5. Keyin `migrations` papkasidagi **002–013** fayllarni raqam tartibida bajaring. Mavjud bazaga faqat hali qo‘llanmagan migratsiyalarni yuboring.
+5. Keyin `migrations` papkasidagi **002-014** fayllarni raqam tartibida bajaring. Mavjud bazaga faqat hali qo‘llanmagan migratsiyalarni yuboring.
 6. Fayllar jadvallar, band qilish funksiyalari, PostGIS kengaytmasi va geografik indekslarni yaratadi. Namuna e’lonlar bazaga qo‘shilmaydi.
 7. Neon’dagi **Connect** oynasidan PostgreSQL connection string’ni oling. Pooling yoqilgan ulanishni tanlashingiz mumkin. Berilgan `sslmode=require` va boshqa parametrlarni olib tashlamang.
 
@@ -351,7 +352,7 @@ Hujjatlardagi pullik tariflar, 500 foydalanuvchilik marketing rejasi va daromad 
 | Demo ma’lumotlar ko‘rinmoqda | `DATABASE_URL` production muhitiga qo‘shilganini tekshiring va Redeploy qiling |
 | `APP_URL sozlanmagan` | Aniq production URL’ni kiriting va Redeploy qiling |
 | `So‘rov manbasi ruxsat etilmagan` | Brauzerdagi domen `APP_URL` bilan aynan bir xil bo‘lsin |
-| Serverda xatolik | Vercel Function Logs’ni oching va Neon’da `schema.sql` hamda `002–013` migratsiyalari bajarilganini tekshiring |
+| Serverda xatolik | Vercel Function Logs'ni oching va Neon'da `schema.sql` hamda `002-014` migratsiyalari bajarilganini tekshiring |
 | `relation ... does not exist` | Boshqa Neon database/branch’ga ulanmadingizmi? Sxemani aynan ulangan bazada bajaring |
 | `function st_... does not exist` | `schema.sql`ning PostGIS qismini ham bajaring |
 | Build xatosi | Vercel Build Logs’dagi birinchi xato va uning atrofidagi matnni yuboring |
