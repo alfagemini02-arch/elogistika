@@ -176,3 +176,42 @@
  .route-stop-caption span{font-size:9px}
  .route-stop-tools{gap:5px}
 }
+
+/* Compact listing route editor and dedicated map picker. */
+.simple-route-editor .route-stop{grid-template-columns:42px minmax(0,1fr) auto;padding:14px;background:var(--surface);border:1px solid var(--border);border-radius:14px}
+.simple-route-editor .route-stop-number{align-self:flex-start;width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:#eaf3ff;color:#0967d8;font-style:normal;font-weight:800;margin-top:0}
+.simple-route-editor .route-stop:first-child .route-stop-number{background:#e9f8ef;color:#087a3c}
+.simple-route-editor .route-stop:last-child .route-stop-number{background:#fff1e8;color:#e96318}
+.simple-route-editor .route-stop-tools{display:grid;grid-template-columns:auto minmax(150px,1fr);gap:8px;margin-top:9px}
+.simple-route-editor .route-stop-tools select{min-height:35px;padding-top:7px;padding-bottom:7px;font-size:12px}
+.route-open-map{margin-top:2px}
+.route-map-modal{position:fixed;inset:0;z-index:140;background:var(--surface);display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;overflow:hidden}
+.route-map-modal-head{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 18px;border-bottom:1px solid var(--border);padding-top:max(14px,env(safe-area-inset-top))}
+.route-map-modal-head strong{display:block;font-size:17px}.route-map-modal-head small{display:block;color:var(--muted);margin-top:3px}
+.route-map-modal-toolbar{padding:12px 16px;border-bottom:1px solid var(--border);background:#f8fbff;max-height:42dvh;overflow:auto}
+.route-map-point-tabs{display:flex;gap:8px;overflow:auto;padding-bottom:8px;scrollbar-width:none}.route-map-point-tabs::-webkit-scrollbar{display:none}
+.route-map-point-tabs>button{display:flex;align-items:center;gap:8px;min-width:170px;max-width:240px;text-align:left;padding:9px 11px;border:1px solid var(--border);background:#fff;border-radius:11px}
+.route-map-point-tabs>button.active{border-color:#0967d8;box-shadow:0 0 0 2px #0967d820}.route-map-point-tabs i{width:27px;height:27px;display:grid;place-items:center;border-radius:50%;background:#0967d8;color:#fff;font-style:normal;font-weight:800}
+.route-map-point-tabs span{min-width:0;font-size:11px;font-weight:750}.route-map-point-tabs small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-weight:500;margin-top:2px}
+.route-map-modal .route-search{margin-top:8px}.route-map-modal .address-results{max-height:150px;overflow:auto;margin-top:8px}
+.route-map-modal-canvas,.route-map-modal-canvas .route-picker-map{height:100%;min-height:0;border:0;border-radius:0}
+.route-map-modal-foot{padding:10px 16px max(10px,env(safe-area-inset-bottom));border-top:1px solid var(--border);background:#fff}.route-map-modal-foot .form-error{margin-bottom:8px}
+@media(max-width:759px){
+ .simple-route-editor .route-stop{grid-template-columns:37px minmax(0,1fr);padding:12px}.simple-route-editor .route-stop-actions{grid-column:2;flex-direction:row}
+ .simple-route-editor .route-stop-tools{grid-template-columns:1fr}.simple-route-editor .route-stop-tools>*{width:100%}
+ .route-map-modal-toolbar{padding:9px 10px;max-height:45dvh}.route-map-modal .route-search{grid-template-columns:1fr 1fr}.route-map-modal .route-search>label{grid-column:1/-1}
+ .route-map-modal .route-picker-map{height:100%}.route-map-modal-head{padding-left:13px;padding-right:13px}.route-map-modal-foot{padding-left:12px;padding-right:12px}
+}
+
+/* Android/iOS keyboard safe listing modal. */
+.listing-form .listing-stage>.form-grid.three>.field:nth-child(n+2){display:none}
+.listing-form .listing-stage>.workflow-section{display:none}
+.listing-form .listing-stage>.muted{padding:10px 12px;background:#f7fafc;border-radius:10px;font-size:12px}
+@media(max-width:759px){
+ dialog.modal,dialog.modal.wide{width:100%;height:var(--visual-viewport-height,100dvh);max-height:var(--visual-viewport-height,100dvh);margin:0;border-radius:0;inset:0;display:flex;flex-direction:column;overflow:hidden}
+ dialog.modal:not([open]){display:none}
+ .modal-head{flex:0 0 auto;padding-top:max(14px,env(safe-area-inset-top))}
+ .modal-body{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;scroll-padding-top:80px;scroll-padding-bottom:170px;padding-bottom:calc(96px + env(safe-area-inset-bottom))}
+ .listing-form input:focus,.listing-form select:focus,.listing-form textarea:focus{scroll-margin-top:90px;scroll-margin-bottom:180px}
+ .listing-form .form-actions{position:sticky;bottom:calc(-96px - env(safe-area-inset-bottom));z-index:20;background:#fff;border-top:1px solid var(--border);margin:10px -20px calc(-96px - env(safe-area-inset-bottom));padding:12px 20px calc(12px + env(safe-area-inset-bottom));box-shadow:0 -8px 24px #103b7212}
+}

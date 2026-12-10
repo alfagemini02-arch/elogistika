@@ -109,7 +109,7 @@ test('changing a stop builds a road, preserves its bends and anchors markers',as
  requestImpl=async()=>{throw new Error('unexpected non-routing request')};
  const ready=[];
  function Editor(){const [stops,setStops]=React.useState([{label:'Toshkent',point:cities.Toshkent,note:''},{label:'Samarqand',point:cities.Samarqand,note:''}]);return React.createElement(RouteEditor,{stops,onChange:setStops,guides:[],onGuidesChange:()=>{},onReadyChange:value=>ready.push(value)})}
- await render(React.createElement(Editor));await settle();
+ await render(React.createElement(Editor));await settle();await click(button('Barcha nuqtalarni xaritada belgilash'));
  assert.ok(document.body.textContent.includes('avtomobil yo‘li'));assert.equal(requestCalls.filter(c=>c.action==='routes').length,1);assert.equal(activeRoads().length,1);
  await input(document.querySelector('select'),'Buxoro');assert.equal(activeRoads().length,0,'old road is removed before the next response');await settle();
  assert.equal(requestCalls.filter(c=>c.action==='routes').length,2);assert.equal(ready.at(-1),routeKey([cities.Buxoro,cities.Samarqand]));
@@ -166,7 +166,7 @@ test('alternatives, guide clicks and dragging always leave a single current road
   const [guides,setGuides]=React.useState([]);
   return React.createElement(RouteEditor,{stops,onChange:setStops,guides,onGuidesChange:setGuides});
  }
- await render(React.createElement(Editor));await settle();assert.equal(activeRoads().length,1);
+ await render(React.createElement(Editor));await settle();await click(button('Barcha nuqtalarni xaritada belgilash'));assert.equal(activeRoads().length,1);
  const first=activeRoads()[0];await click(button('2-yo‘l'));
  assert.equal(activeRoads().length,1);assert.notEqual(activeRoads()[0],first);
  await click(button('Yo‘lni o‘zgartirish'));

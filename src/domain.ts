@@ -8,7 +8,7 @@ export type Point = [number, number];
 export type Stop = { label:string; point:Point; note:string; confirmed?:boolean; receiver?:string; receiver_phone?:string; hours?:string };
 export type RouteGuide = { point:Point; segment:number };
 export type CargoLot = { title:string; pickup_stop:number; dropoff_stop:number; weight:number; volume:number; length:number };
-export const cities: Record<string, Point> = { Toshkent: [69.2401,41.2995], Samarqand: [66.9597,39.6542], Buxoro: [64.4286,39.7681], Jizzax: [67.8422,40.1158], Guliston: [68.7842,40.4897], 'Qo‘qon': [70.9428,40.5286], 'Farg‘ona': [71.7864,40.3864], Andijon: [72.3442,40.7821], Namangan: [71.6726,40.9983], Navoiy: [65.3792,40.1039], Qarshi: [65.7887,38.8606], Termiz: [67.2783,37.2242], Urganch: [60.6312,41.5506], Nukus: [59.6103,42.4619], Angren: [70.1436,41.0167] };
+export const cities: Record<string, Point> = { Toshkent: [69.2401,41.2995], Samarqand: [66.9597,39.6542], Buxoro: [64.4286,39.7681], Jizzax: [67.8422,40.1158], Guliston: [68.7842,40.4897], "Qo'qon": [70.9428,40.5286], 'Qo‘qon':[70.9428,40.5286], "Farg'ona": [71.7864,40.3864], 'Farg‘ona':[71.7864,40.3864], Andijon: [72.3442,40.7821], Namangan: [71.6726,40.9983], Navoiy: [65.3792,40.1039], Qarshi: [65.7887,38.8606], Termiz: [67.2783,37.2242], Urganch: [60.6312,41.5506], Nukus: [59.6103,42.4619], Angren: [70.1436,41.0167], Moskva:[37.6173,55.7558], 'Sankt-Peterburg':[30.3351,59.9343], Samara:[50.1002,53.1959], Rostov:[39.7015,47.2357], Krasnodar:[38.9753,45.0355], Novosibirsk:[82.9204,55.0302], Istanbul:[28.9784,41.0082], Varshava:[21.0122,52.2297] };
 export type User = { id: string; name: string; role: keyof typeof roles; phone: string; phone_verified: boolean; onboarding_complete: boolean; has_password: boolean; verified: boolean; admin: boolean; telegram_id?: string; telegram_username?: string; tracking_trip?: string | null };
 export type Listing = {
   photos?:string[]; revision?:number;
@@ -28,7 +28,10 @@ export type Listing = {
   verified: boolean; rating?: number; phone?: string; plate: string; loading: 'rear' | 'side' | 'top'; temp_min?: number | null; temp_max?: number | null;
 };
 export type Booking = { id: string; cargo_id: string; truck_id: string; requester_id: string; cargo_owner: string; truck_owner: string; status: string; cargo_title: string; origin: string; destination: string; price: number; truck_title: string; created_at: string; reviewed?: boolean; cargo_lot_count?:number; quote?:TripQuote|null; amendment?:TripQuote|null; cancellation_reason?:string|null };
-export const pointSchema = z.tuple([z.number().min(55).max(74), z.number().min(36).max(46)]);
+// International freight routes commonly span Europe, Russia, Central Asia and
+// China. Keep coordinates within this operating region while allowing the real
+// routes used by dispatchers instead of limiting points to Uzbekistan only.
+export const pointSchema = z.tuple([z.number().min(-15).max(145), z.number().min(15).max(76)]);
 export const stopSchema = z.object({label:z.string().trim().min(2).max(100),point:pointSchema,note:z.string().trim().max(300).default(''),confirmed:z.boolean().optional(),receiver:z.string().max(80).optional(),receiver_phone:z.string().max(30).optional(),hours:z.string().max(100).optional()});
 export const routeGuideSchema = z.object({point:pointSchema,segment:z.number().int().min(0).max(10)});
 export const cargoLotSchema = z.object({

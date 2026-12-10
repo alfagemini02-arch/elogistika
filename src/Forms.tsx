@@ -60,7 +60,7 @@ export function ListingForm({user,demo,seed,onCreated}:{user:User|null;demo:bool
  const [step,setStep]=useState(0),[kind,setKind]=useState<'cargo'|'truck'>(source?.kind||(user?.role==='driver'?'truck':'cargo'));
  const [draft,setDraft]=useState(()=>({
   title:source?.title||'',weight:String(source?.weight??''),
-  volume:String(source?.volume??''),length:String(source?.length??''),
+  volume:String(source?.volume??86),length:String(source?.length??13.6),
   body:source?.body||'tent',vehicle:source?.vehicle||(user?.role==='driver'?'fura':'isuzu'),
   payment:source?.payment||'cash',price:source?.price?String(source.price):'',
   payment_term:source?.payment_term||'Yuk tushirilganda',departure:seed?.edit&&source?localDateInput(new Date(source.departure)):localDate(),dogruz:source?.dogruz??true,
@@ -99,7 +99,7 @@ export function ListingForm({user,demo,seed,onCreated}:{user:User|null;demo:bool
   setRestored(true);
  },[user?.id]);
  useEffect(()=>{if(restored&&!submitting.current&&user){try{localStorage.setItem('elogistika-draft-'+user.id,JSON.stringify({draft,stops,guides,kind,lots,handling}));}catch{}}},[draft,stops,guides,kind,lots,handling,user?.id,restored]);
- const update=(key:string,value:string|boolean)=>setDraft(d=>({...d,[key]:value}));
+ const update=(key:string,value:string|boolean)=>setDraft(d=>({...d,[key]:key==='volume'&&value===''?'86':key==='length'&&value===''?'13.6':value}));
  const text=(key:keyof typeof draft,props:Record<string,unknown>={})=><input value={String(draft[key])} onChange={e=>update(key,e.target.value)} {...props}/>;
  const select=(key:keyof typeof draft,values:Record<string,string>)=><select value={String(draft[key])} onChange={e=>update(key,e.target.value)}>{Object.entries(values).map(([k,v])=><option value={k} key={k}>{v}</option>)}</select>;
  function changeStops(next:Stop[]){

@@ -2,7 +2,8 @@ import Dexie, { type EntityTable } from 'dexie';
 import type { Listing, User } from './domain';
 export class ApiError extends Error { constructor(public status:number,message:string,public code?:string,public reason?:string){super(message);} }
 export function getToken(){return sessionStorage.getItem('yolyuk-token');}
-export function saveAuth(token:string){sessionStorage.setItem('yolyuk-token',token);}
+function mobileBridge(payload:Record<string,unknown>){try{window.FlutterBridge?.postMessage(JSON.stringify(payload));}catch{}}
+export function saveAuth(token:string){sessionStorage.setItem('yolyuk-token',token);mobileBridge({type:'auth-token',token});}
 export function getAdminToken(){return sessionStorage.getItem('elogistika-admin-token');}
 export function saveAdminAuth(token:string){sessionStorage.setItem('elogistika-admin-token',token);}
 export function clearAdminAuth(){sessionStorage.removeItem('elogistika-admin-token');}
@@ -59,6 +60,7 @@ export async function queueItems(userId:string){try{return await db.outbox.where
 export async function discardQueue(id:string){await db.outbox.delete(id);window.dispatchEvent(new Event('queuechange'));}
 export async function clearAuth(){
  sessionStorage.removeItem('yolyuk-token');
+ mobileBridge({type:'auth-clear'});
  sessionStorage.removeItem('elogistika-offline-user');
  for(let i=sessionStorage.length-1;i>=0;i--){
   const key=sessionStorage.key(i);
@@ -66,5 +68,5 @@ export async function clearAuth(){
  }
 }
 export type TelegramApp={initData:string;isVersionAtLeast?:(version:string)=>boolean;ready:()=>void;expand:()=>void;colorScheme?:'dark'|'light';disableVerticalSwipes?:()=>void;enableVerticalSwipes?:()=>void;openTelegramLink?:(url:string)=>void;requestContact?:(cb:(ok:boolean)=>void)=>void;HapticFeedback?:{selectionChanged:()=>void};BackButton?:{show:()=>void;hide:()=>void;onClick:(cb:()=>void)=>void;offClick:(cb:()=>void)=>void}};
-declare global {interface Window{Telegram?:{WebApp?:TelegramApp}}}
+declare global {interface Window{Telegram?:{WebApp?:TelegramApp};FlutterBridge?:{postMessage:(message:string)=>void};__ELOGISTIKA_MOBILE__?:boolean}}
 export function telegram(){return window.Telegram?.WebApp;}

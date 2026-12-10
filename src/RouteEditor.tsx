@@ -1,6 +1,6 @@
 import { mapPointLabel, type Asset } from './workflow';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Check, LocateFixed, MapPin, Plus, Route, Search, Trash2, Waypoints, Minus, Maximize2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, LocateFixed, MapPin, Plus, Route, Search, Trash2, Waypoints, Minus, Maximize2, X } from 'lucide-react';
 import { api } from './client';
 import { routeBounds } from './yandex';
 import { loadYandexMaps, markerContent, type YandexApi } from './yandex';
@@ -29,7 +29,7 @@ export default function RouteEditor({stops,onChange,guides,onGuidesChange,demo=f
  const [routeResult,setRouteResult]=useState<RouteResult|null>(null);
  const lastDrag=useRef(0);
  const fitted=useRef(false);
- const [ready,setReady]=useState(false),[mapAttempt,setMapAttempt]=useState(0),[mapError,setMapError]=useState('');
+ const [ready,setReady]=useState(false),[mapAttempt,setMapAttempt]=useState(0),[mapError,setMapError]=useState(''),[mapOpen,setMapOpen]=useState(false);
  const [mode,setMode]=useState<EditMode>('stops'),[guideSegment,setGuideSegment]=useState(0),[editingGuide,setEditingGuide]=useState<number|null>(null);
  const root=useRef<HTMLDivElement>(null),map=useRef<any>(null),sdk=useRef<YandexApi|null>(null);
  const latest=useRef({stops,guides,active,mode,guideSegment,editingGuide,onChange,onGuidesChange});
@@ -40,7 +40,7 @@ export default function RouteEditor({stops,onChange,guides,onGuidesChange,demo=f
  // Invalidate geometry during render, before effects can paint an old road.
  const currentResult=routeResult&&routeResult.key===pointKey&&routeResult.attempt===routeAttempt?routeResult:null;
  const choices=currentResult?.choices||[];
- const preview=currentResult?.selected||null;
+ const preview:any=currentResult?.selected||null;
  const currentKey=useRef(pointKey);currentKey.current=pointKey;
  const currentAttempt=useRef(routeAttempt);currentAttempt.current=routeAttempt;
  const selectionKey=`${mode}:${active}:${guideSegment}:${editingGuide}`;
@@ -113,6 +113,7 @@ export default function RouteEditor({stops,onChange,guides,onGuidesChange,demo=f
  function calculate(){fitted.current=false;setRouteAttempt(value=>value+1);}
 
  useEffect(()=>{
+  if(!mapOpen)return;
   let alive=true;const key=String(import.meta.env.VITE_YANDEX_MAPS_API_KEY||'').trim();
   setMapError('');
   if(!key){setMapError('Xarita xizmati sozlanmagan. Administratorga murojaat qiling.');return;}
@@ -127,7 +128,7 @@ export default function RouteEditor({stops,onChange,guides,onGuidesChange,demo=f
    ]);setReady(true);
   }).catch(e=>{if(alive)setMapError(e.message);});
   return()=>{alive=false;setReady(false);map.current?.destroy?.();map.current=null;sdk.current=null;};
- },[mapAttempt]);
+ },[mapAttempt,mapOpen]);
  useEffect(()=>{
   let alive=true;const controller=new AbortController();
   setRouteResult(null);setRouting(true);setError('');readyCallback.current?.(null);
@@ -201,6 +202,40 @@ export default function RouteEditor({stops,onChange,guides,onGuidesChange,demo=f
   },()=>{if(mounted.current&&target===currentSelection.current)setError('GPS olinmadi. Ruxsatni tekshiring yoki xaritadan tanlang.');},{enableHighAccuracy:true,timeout:15000});
  }
  function zoom(delta:number){if(map.current)map.current.update({location:{zoom:Math.max(4,Math.min(18,map.current.zoom+delta)),duration:200}});}
+
+ // The compact editor stays readable on a phone. The map is intentionally
+ // mounted only in its own full-screen picker, so the keyboard cannot cover it.
+ if(true)return <section className="route-editor simple-route-editor">
+  <div className="route-editor-intro"><Route/><div><strong>Yo'nalish</strong><p>Qayerdan va qayerga borishini yozing. Aniq joyni xarita orqali alohida oynada belgilang.</p></div></div>
+  <div className="route-stop-list">{stops.map((stop,index)=><Fragment key={index}>
+   <div className={index===active?'route-stop active':'route-stop'}>
+    <span className="route-stop-number">{index===0?'A':index===stops.length-1?'B':index}</span>
+    <div className="route-stop-copy">
+     <label className="route-stop-caption" htmlFor={'route-stop-'+index}>{index===0?'Qayerdan?':index===stops.length-1?'Qayerga?':'Oraliq manzil'}<span>{index===0?'Yuk olinadigan joy':index===stops.length-1?'Yuk yetkaziladigan joy':String(index+1)+'-bekat'}</span></label>
+     <input id={'route-stop-'+index} required minLength={2} maxLength={100} value={stop.label} placeholder={index===0?'Masalan, Toshkent':'Masalan, Moskva'} onFocus={()=>{setActive(index);setQuery(stop.label);}} onChange={e=>{setActive(index);setQuery(e.target.value);onChange(stops.map((s,i)=>i===index?{...s,label:e.target.value,confirmed:false}:s));}}/>
+     <div className="route-stop-tools"><button type="button" className="secondary small" onClick={()=>{focusStop(index);setMapOpen(true);}}><MapPin size={15}/> Xaritadan belgilash</button><select aria-label={String(index+1)+'-bekat shahri'} value="" onChange={e=>{if(e.target.value)choose(cities[e.target.value],e.target.value,index);}}><option value="">Tezkor shahar tanlash</option>{Object.keys(cities).map(city=><option key={city}>{city}</option>)}</select></div>
+    </div>
+    {stops.length>2&&<div className="route-stop-actions"><button type="button" disabled={index===0} onClick={()=>move(index,-1)} aria-label="Yuqoriga"><ArrowUp/></button><button type="button" disabled={index===stops.length-1} onClick={()=>move(index,1)} aria-label="Pastga"><ArrowDown/></button><button type="button" className="danger" onClick={()=>remove(index)} aria-label="Olib tashlash"><Trash2/></button></div>}
+   </div>
+   {index<stops.length-1&&<button type="button" className="route-insert" disabled={stops.length>=12} onClick={()=>insertAfter(index)}><Plus/> Yana bir yuk olish yoki tushirish joyi</button>}
+  </Fragment>)}</div>
+  <button type="button" className="primary full route-open-map" onClick={()=>{setMode('stops');setEditingGuide(null);setMapOpen(true);}}><MapPin/> Barcha nuqtalarni xaritada belgilash</button>
+  <details className="listing-options"><summary><Waypoints size={16}/> Qo'shimcha: marshrutni boshqa yo'ldan o'tkazish</summary><p className="fine">Faqat yo'lni aniq o'zgartirish kerak bo'lsa foydalaning.</p><button type="button" className="secondary small" onClick={()=>{startGuideMode();setMapOpen(true);}}><Waypoints/> Yo‘lni o‘zgartirish</button></details>
+  {choices.length>1&&<div className="route-choices" aria-label="Marshrut variantlari">{choices.map((route,index)=><button type="button" key={route.route_id||index} className={preview===route?'active':''} onClick={()=>selectRoute(route)}><Route size={18}/><span><strong>{index+1}-yo‘l — {route.distance_km} km</strong><small>Avtomobil yo‘li</small></span>{preview===route&&<Check size={18}/>}</button>)}</div>}
+  <div className={preview?'route-result ready':'route-result'} role="status"><Route/><div><strong>{routing?"Yo'l hisoblanmoqda…":preview?String(preview.distance_km)+' km — avtomobil yo‘li':'Nuqtalarni tasdiqlang'}</strong><small>{preview?'Marshrut avtomatik chizildi.':"A va B manzillarini xaritada yoki ro'yxatdan tasdiqlang."}</small></div>{!routing&&<button type="button" className="secondary small" onClick={calculate}>Qayta hisoblash</button>}</div>
+  {error&&!mapOpen&&<div className="form-error" role="alert">{error}</div>}
+  {mapOpen&&<div className="route-map-modal" role="dialog" aria-modal="true" aria-label="Yo'nalish nuqtalarini xaritada belgilash">
+   <div className="route-map-modal-head"><div><strong>{mode==='stops'?'Nuqtalarni belgilang':"Yo'lni o'zgartiring"}</strong><small>{mode==='stops'?'A, B yoki oraliq nuqtani tanlab xaritaga bosing.':"Kerakli yo'l ustiga qo'shimcha nuqta qo'ying."}</small></div><button type="button" className="icon-button" onClick={()=>setMapOpen(false)} aria-label="Xaritani yopish"><X/></button></div>
+   <div className="route-map-modal-toolbar">
+    {mode==='guides'&&guides.length>0&&<div className="route-guide-list">{guides.map((guide,index)=><div className={index===editingGuide?'route-guide-item active':'route-guide-item'} key={`${guide.segment}-${index}`}><button type="button" onClick={()=>editGuide(index)}><i>{index+1}</i><span><strong>Yo'nalish nuqtasi {index+1}</strong><small>{segmentLabel(guide.segment)}</small></span></button><div className="route-stop-actions"><button type="button" disabled={!guides.slice(0,index).some(item=>item.segment===guide.segment)} aria-label={`${index+1}-nuqtani oldinga olish`} onClick={()=>moveGuide(index,-1)}><ArrowUp size={16}/></button><button type="button" disabled={!guides.slice(index+1).some(item=>item.segment===guide.segment)} aria-label={`${index+1}-nuqtani keyinga surish`} onClick={()=>moveGuide(index,1)}><ArrowDown size={16}/></button></div><button type="button" className="danger" onClick={()=>removeGuide(index)}><Trash2/></button></div>)}</div>}
+    {mode==='stops'?<div className="route-map-point-tabs">{stops.map((stop,index)=><button type="button" key={index} className={index===active?'active':''} onClick={()=>focusStop(index)}><i>{index===0?'A':index===stops.length-1?'B':index}</i><span>{index===0?'Qayerdan':index===stops.length-1?'Qayerga':'Bekat'}<small>{stop.label||'Tanlanmagan'}</small></span></button>)}</div>:<div className="route-guide-panel"><label className="field"><span>Yo'l qismi</span><select value={guideSegment} onChange={e=>{setGuideSegment(Number(e.target.value));setEditingGuide(null);}}>{stops.slice(0,-1).map((_,index)=><option key={index} value={index}>{segmentLabel(index)}</option>)}</select></label>{guides.length>0&&<button type="button" className="secondary small" onClick={reorderGuides}>Nuqtalarni tartiblash</button>}</div>}
+    <div className="route-search"><label><Search/><input aria-label="Manzil qidirish" placeholder="Shahar, ko'cha yoki ombor" value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();if(query.trim().length>=2)void search();}}}/></label><button type="button" className="secondary" disabled={busy||query.trim().length<2} onClick={()=>void search()}>{busy?'Qidirilmoqda…':'Qidirish'}</button><button type="button" className="secondary" onClick={locate}><LocateFixed/> Mening joyim</button></div>
+    {results.length>0&&<div className="address-results">{results.map((result,index)=><button type="button" className="address-result" key={index} onClick={()=>{choose(result.point,result.label);setResults([]);map.current?.update({location:{center:result.point,zoom:15,duration:350}});}}><MapPin/>{result.label}</button>)}</div>}
+   </div>
+   <div className={`route-picker-wrap route-map-modal-canvas ${mode==='guides'?'guide-mode':''}`}><div className="route-picker-map" ref={root}/>{ready&&<div className="route-map-controls"><button type="button" aria-label="Yaqinlashtirish" onClick={()=>zoom(1)}><Plus/></button><button type="button" aria-label="Uzoqlashtirish" onClick={()=>zoom(-1)}><Minus/></button><button type="button" aria-label="Barcha nuqtalar" onClick={()=>map.current?.update({location:{bounds:routeBounds(routePointsFromStops(stops,guides)),duration:350}})}><Maximize2/></button></div>}{!ready&&<div className="route-map-state">{mapError||'Xarita yuklanmoqda…'}{mapError&&<button type="button" className="secondary" onClick={()=>setMapAttempt(value=>value+1)}>Qayta yuklash</button>}</div>}</div>
+   <div className="route-map-modal-foot">{error&&<div className="form-error" role="alert">{error}</div>}<button type="button" className="primary full" disabled={stops.some(stop=>stop.confirmed===false)} onClick={()=>setMapOpen(false)}><Check/> Nuqtalarni tasdiqlash</button></div>
+  </div>}
+ </section>;
 
  return <section className="route-editor">
   <div className="route-editor-intro"><Route/><div><strong>Avtomobil marshruti</strong><p>A — jo‘nash, B — manzil. Nuqtalarni xaritada belgilang yoki sudrab ko‘chiring. Tanlangan yo‘l ko‘k rangda ko‘rinadi.</p></div></div>
