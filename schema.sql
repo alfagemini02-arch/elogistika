@@ -62,13 +62,6 @@ CREATE INDEX IF NOT EXISTS reports_pending ON reports(created_at DESC) WHERE NOT
 CREATE TABLE IF NOT EXISTS rate_limits (key text PRIMARY KEY, hits integer NOT NULL, reset_at timestamptz NOT NULL);
 CREATE INDEX IF NOT EXISTS rate_limits_expiry ON rate_limits(reset_at);
 
-CREATE TABLE IF NOT EXISTS telegram_states (
- telegram_id bigint PRIMARY KEY, chat_id bigint NOT NULL,
- step text NOT NULL, challenge_id uuid,
- contact_prompt_message_id bigint, draft jsonb NOT NULL DEFAULT '{}'::jsonb,
- updated_at timestamptz NOT NULL DEFAULT now()
-);
-
 CREATE OR REPLACE FUNCTION offer_booking(p_id uuid,p_actor uuid,p_cargo uuid,p_truck uuid) RETURNS jsonb LANGUAGE plpgsql AS $$
 DECLARE c listings; t listings; b bookings;
 BEGIN
