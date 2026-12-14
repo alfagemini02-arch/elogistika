@@ -17,12 +17,12 @@ export const draftLotSchema=cargoLotSchema.extend({
  title:z.string().max(120),pickup_stop:z.number().int().min(-1).max(11),dropoff_stop:z.number().int().min(-1).max(11),
  weight:z.number().min(0).max(100),volume:z.number().min(0).max(300),length:z.number().min(0).max(30)
 });
-export function restoreDraftFields<T extends Record<string,string|boolean>>(defaults:T,saved:unknown):T{
+export function restoreDraftFields<T extends Record<string,unknown>>(defaults:T,saved:unknown):T{
  const result={...defaults};
  if(!saved||typeof saved!=='object')return result;
  for(const key of Object.keys(defaults) as (keyof T)[]){
   const value=(saved as Record<keyof T,unknown>)[key];
-  if(typeof value===typeof defaults[key]&&(typeof value!=='string'||value.length<=1500))result[key]=value as T[keyof T];
+  if(typeof value===typeof defaults[key]&&(typeof value!=='string'||value.length<=6000))result[key]=value as T[keyof T];
  }
  return result;
 }

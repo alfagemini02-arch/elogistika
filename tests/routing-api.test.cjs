@@ -50,12 +50,13 @@ test('listing creation stores the client road geometry without replacing it or c
  assert.equal(result.status,201);assert.equal(result.body.item.route_kind,'road');assert.deepEqual(result.body.item.route,geometry);assert.ok(result.body.item.distance_km>100);assert.equal(fetchCalls,0);
  assert.equal(queries.some(query=>query.includes('INSERT INTO listings')),true);
 });
-test('missing geometry or a road that misses an intermediate stop cannot be published',async()=>{
- for(const body of [listingBody,{...listingBody,route_geometry:[points[0],[66,41],points[2]]}]){
-  queries.length=0;
-  const result=await request('listings','POST',body);assert.equal(result.status,400);
-  assert.equal(queries.some(query=>query.includes('INSERT INTO listings')),false);
- }
+test('missing geometry uses an approximate fallback while invalid supplied roads are rejected',async()=>{
+ queries.length=0;
+ const fallback=await request('listings','POST',listingBody);assert.equal(fallback.status,201);assert.equal(fallback.body.item.route_kind,'approximate');
+ assert.equal(queries.some(query=>query.includes('INSERT INTO listings')),true);
+ queries.length=0;
+ const invalid=await request('listings','POST',{...listingBody,route_geometry:[points[0],[66,41],points[2]]});assert.equal(invalid.status,400);
+ assert.equal(queries.some(query=>query.includes('INSERT INTO listings')),false);
 });
 
 test('OSRM receives ordered vias, caches geometry and returns a signed road',async()=>{

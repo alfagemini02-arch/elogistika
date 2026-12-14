@@ -3,6 +3,19 @@ import type { Listing, User } from './domain';
 export class ApiError extends Error { constructor(public status:number,message:string,public code?:string,public reason?:string){super(message);} }
 export function getToken(){return sessionStorage.getItem('yolyuk-token');}
 function mobileBridge(payload:Record<string,unknown>){try{window.FlutterBridge?.postMessage(JSON.stringify(payload));}catch{}}
+export function startNativeTracking(uploadUrl:string,token:string,listingId:string){mobileBridge({type:'tracking-start',uploadUrl,token,listingId});}
+export function stopNativeTracking(){mobileBridge({type:'tracking-stop'});}
+let browserTrackingWatch:number|undefined;
+export function startBrowserTracking(uploadUrl:string,token:string,onError?:(message:string)=>void){
+ stopBrowserTracking();
+ if(!navigator.geolocation){onError?.("Qurilmada GPS xizmati mavjud emas.");return false;}
+ browserTrackingWatch=navigator.geolocation.watchPosition(position=>{
+  const body={lat:position.coords.latitude,lng:position.coords.longitude,accuracy:position.coords.accuracy,speed:position.coords.speed,heading:position.coords.heading,recorded_at:new Date(position.timestamp).toISOString()};
+  void fetch(uploadUrl,{method:'POST',headers:{'Content-Type':'application/json','X-Tracking-Token':token},body:JSON.stringify(body),keepalive:true}).catch(()=>undefined);
+ },error=>onError?.(error.code===1?'GPS ruxsatini bering.':'Joylashuvni aniqlab bo\'lmadi.'),{enableHighAccuracy:true,maximumAge:15000,timeout:30000});
+ return true;
+}
+export function stopBrowserTracking(){if(browserTrackingWatch!==undefined){navigator.geolocation.clearWatch(browserTrackingWatch);browserTrackingWatch=undefined;}}
 export function saveAuth(token:string){sessionStorage.setItem('yolyuk-token',token);mobileBridge({type:'auth-token',token});}
 export function getAdminToken(){return sessionStorage.getItem('elogistika-admin-token');}
 export function saveAdminAuth(token:string){sessionStorage.setItem('elogistika-admin-token',token);}

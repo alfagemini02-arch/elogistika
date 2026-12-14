@@ -9,6 +9,20 @@ export type Stop = { label:string; point:Point; note:string; confirmed?:boolean;
 export type RouteGuide = { point:Point; segment:number };
 export type CargoLot = { title:string; pickup_stop:number; dropoff_stop:number; weight:number; volume:number; length:number };
 export const cities: Record<string, Point> = { Toshkent: [69.2401,41.2995], Samarqand: [66.9597,39.6542], Buxoro: [64.4286,39.7681], Jizzax: [67.8422,40.1158], Guliston: [68.7842,40.4897], "Qo'qon": [70.9428,40.5286], 'Qo‘qon':[70.9428,40.5286], "Farg'ona": [71.7864,40.3864], 'Farg‘ona':[71.7864,40.3864], Andijon: [72.3442,40.7821], Namangan: [71.6726,40.9983], Navoiy: [65.3792,40.1039], Qarshi: [65.7887,38.8606], Termiz: [67.2783,37.2242], Urganch: [60.6312,41.5506], Nukus: [59.6103,42.4619], Angren: [70.1436,41.0167], Moskva:[37.6173,55.7558], 'Sankt-Peterburg':[30.3351,59.9343], Samara:[50.1002,53.1959], Rostov:[39.7015,47.2357], Krasnodar:[38.9753,45.0355], Novosibirsk:[82.9204,55.0302], Istanbul:[28.9784,41.0082], Varshava:[21.0122,52.2297] };
+const coordinateSuffix=/\s*(?:[·•|—–-]\s*)?-?\d{1,3}(?:\.\d+)?\s*[,;]\s*-?\d{1,3}(?:\.\d+)?\s*$/u;
+export function mapLocationLabel(point:Point){
+  const nearest=Object.entries(cities).map(([name,p])=>({name,km:distance(p,point)})).sort((a,b)=>a.km-b.km)[0];
+  if(!nearest)return 'Xaritada belgilangan manzil';
+  if(nearest.km<15)return nearest.name;
+  if(nearest.km<80)return `${nearest.name} atrofi`;
+  return 'Xaritada belgilangan manzil';
+}
+function withoutCoordinates(label:string){return String(label||'').replace(/\s*(?:[|\-–—]\s*)?-?\d{1,3}(?:\.\d+)?\s*[,;]\s*-?\d{1,3}(?:\.\d+)?\s*$/u,'').trim().replace(/[|\-–—]+$/u,'').trim();}
+export function displayLocationLabel(label:string,point:Point){
+  const cleaned=String(label||'').replace(coordinateSuffix,'').trim().replace(/[·•|—–-]+$/u,'').trim();
+  const safe=withoutCoordinates(cleaned);
+  return safe&&safe.toLocaleLowerCase()!=='xaritada belgilangan joy'?safe:mapLocationLabel(point);
+}
 export type User = { id: string; name: string; role: keyof typeof roles; phone: string; phone_verified: boolean; onboarding_complete: boolean; has_password: boolean; verified: boolean; admin: boolean; telegram_id?: string; telegram_username?: string; tracking_trip?: string | null };
 export type Listing = {
   photos?:string[]; revision?:number;
@@ -26,6 +40,9 @@ export type Listing = {
   payment_term: string; departure: string; expires_at: string; created_at: string; gps_at?: string;
   dogruz: boolean; urgent: boolean; status: string; description: string; owner_name: string; owner_role: keyof typeof roles;
   verified: boolean; rating?: number; phone?: string; plate: string; loading: 'rear' | 'side' | 'top'; temp_min?: number | null; temp_max?: number | null;
+  price_currency?: 'UZS'|'USD'|'EUR'|'RUB'|'KZT'; price_label?: string; vehicle_count?: number;
+  weight_scope?: 'total'|'per_vehicle'; requirements?: Record<string,unknown>; source_text?: string;
+  heading?:number; tracking_status?:'market'|'trip';
 };
 export type Booking = { id: string; cargo_id: string; truck_id: string; requester_id: string; cargo_owner: string; truck_owner: string; status: string; cargo_title: string; origin: string; destination: string; price: number; truck_title: string; created_at: string; reviewed?: boolean; cargo_lot_count?:number; quote?:TripQuote|null; amendment?:TripQuote|null; cancellation_reason?:string|null };
 // International freight routes commonly span Europe, Russia, Central Asia and
@@ -96,9 +113,12 @@ export const listingSchema = z.object({
   cargo_lots:z.array(cargoLotSchema).min(1).max(24).optional(),
   id: z.uuid(), kind: z.enum(['cargo','truck']), title: z.string().trim().min(3).max(120),
   origin: z.string().trim().min(2).max(100), destination: z.string().trim().min(2).max(100), pickup: pointSchema, dropoff: pointSchema,
-  weight: z.number().positive().max(100), volume: z.number().positive().max(300), length: z.number().positive().max(30),
+  weight: z.number().positive().max(100), volume: z.number().min(0).max(300), length: z.number().min(0).max(30),
   body: z.enum(['tent','ref','bort','van','manipulator']), vehicle: z.enum(['labo','porter','isuzu','man','fura']),
   payment: z.enum(['cash','card','bank_vat','bank']), price: z.number().int().min(0).max(1_000_000_000),
+  price_currency:z.enum(['UZS','USD','EUR','RUB','KZT']).default('UZS'),price_label:z.string().trim().max(80).default(''),
+  vehicle_count:z.number().int().min(1).max(100).default(1),weight_scope:z.enum(['total','per_vehicle']).default('total'),
+  requirements:z.record(z.string(),z.unknown()).default({}),source_text:z.string().trim().max(6000).default(''),
   payment_term: z.string().trim().min(2).max(120), departure: z.iso.datetime({ offset: true }),
   dogruz: z.boolean(), urgent: z.boolean(), description: z.string().trim().max(1500), plate: z.string().trim().max(20),
   loading: z.enum(['rear','side','top']), temp_min: z.number().min(-40).max(40).nullable(), temp_max: z.number().min(-40).max(40).nullable()
@@ -184,7 +204,7 @@ export function project(p:Point,route:Point[]) {
 export function matchCargo(truck:Listing,cargo:Listing,radius=15,segmentCapacityChecked=false) {
   if(truck.kind!=='truck'||cargo.kind!=='cargo'||cargo.status!=='active'||truck.status!=='active'||truck.owner_id===cargo.owner_id) return null;
   if(new Date(cargo.expires_at).getTime()<Date.now()||new Date(truck.expires_at).getTime()<Date.now())return null;
-  if(cargo.weight>(segmentCapacityChecked?truck.weight:truck.free_weight)||cargo.volume>(segmentCapacityChecked?truck.volume:truck.free_volume)||cargo.length>(segmentCapacityChecked?truck.length:truck.free_length)||cargo.body!==truck.body)return null;
+  if(cargo.weight>(segmentCapacityChecked?truck.weight:truck.free_weight)||(cargo.volume>0&&cargo.volume>(segmentCapacityChecked?truck.volume:truck.free_volume))||(cargo.length>0&&cargo.length>(segmentCapacityChecked?truck.length:truck.free_length))||cargo.body!==truck.body)return null;
   if(cargo.loading!==truck.loading&&!cargo.handling?.flexible_loading)return null;
   if(cargo.payment!==truck.payment&&!cargo.handling?.flexible_payment&&!truck.handling?.flexible_payment)return null;
   if(cargo.body==='ref'&&(truck.temp_min==null||truck.temp_max==null||cargo.temp_min==null||cargo.temp_max==null||truck.temp_min>cargo.temp_min||truck.temp_max<cargo.temp_max)) return null;

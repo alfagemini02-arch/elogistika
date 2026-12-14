@@ -10,6 +10,7 @@ import { api, saveAuth, telegram } from './client';
 import { bindTelegramBackButton } from './telegram';
 import { departureISO, draftLotSchema, listingError, localDateInput, remapCargoLots, restoreDraftFields, routeKey } from './listingDraft';
 import { DetourEstimate, HandlingFields, makeHandlingDraft, QuoteFields, readHandling, readQuote } from './TripTools';
+import { parseListingText } from './listingText';
 export function Modal({title,onClose,children,wide=false,dismissible=true}:{title:string;onClose:()=>void;children:ReactNode;wide?:boolean;dismissible?:boolean}){
  const ref=useRef<HTMLDialogElement>(null),closeRef=useRef(onClose);closeRef.current=onClose;
  useEffect(()=>{const dialog=ref.current;dialog?.showModal();return()=>dialog?.close();},[]);
@@ -60,12 +61,14 @@ export function ListingForm({user,demo,seed,onCreated}:{user:User|null;demo:bool
  const [step,setStep]=useState(0),[kind,setKind]=useState<'cargo'|'truck'>(source?.kind||(user?.role==='driver'?'truck':'cargo'));
  const [draft,setDraft]=useState(()=>({
   title:source?.title||'',weight:String(source?.weight??''),
-  volume:String(source?.volume??86),length:String(source?.length??13.6),
+  volume:String(source?.volume??0),length:String(source?.length??0),
   body:source?.body||'tent',vehicle:source?.vehicle||(user?.role==='driver'?'fura':'isuzu'),
   payment:source?.payment||'cash',price:source?.price?String(source.price):'',
   payment_term:source?.payment_term||'Yuk tushirilganda',departure:seed?.edit&&source?localDateInput(new Date(source.departure)):localDate(),dogruz:source?.dogruz??true,
   urgent:false,description:source?.description||'',plate:source?.plate||'',loading:source?.loading||'rear',
-  temp_min:source?.temp_min==null?'':String(source.temp_min),temp_max:source?.temp_max==null?'':String(source.temp_max)
+  temp_min:source?.temp_min==null?'':String(source.temp_min),temp_max:source?.temp_max==null?'':String(source.temp_max),
+  price_currency:source?.price_currency||'UZS',price_label:source?.price_label||'',vehicle_count:String(source?.vehicle_count||1),
+  weight_scope:source?.weight_scope||'total',requirements:source?.requirements||{},source_text:source?.source_text||''
  }));
  const [handling,setHandling]=useState(()=>seed?.edit?makeHandlingDraft(source):({...makeHandlingDraft(source),pickup_until:'',drop_from:'',drop_until:''}));
  const [routePending,setRoutePending]=useState(false),[routeError,setRouteError]=useState(''),[routeAttempt,retryRoute]=useState(0);
@@ -74,6 +77,7 @@ export function ListingForm({user,demo,seed,onCreated}:{user:User|null;demo:bool
  useEffect(()=>{if(user&&!demo)void api<{items:Asset[]}>('assets').then(r=>setGarage(r.items.filter(a=>a.kind==='vehicle'))).catch(()=>{});},[user?.id,demo]);
  const [presetLoading,setPresetLoading]=useState(false);
  const [error,setError]=useState(''),[busy,setBusy]=useState(false),[routeReady,setRouteReady]=useState<string|null>(null),id=useRef(seed?.edit&&source?source.id:crypto.randomUUID());
+ const [quickText,setQuickText]=useState(source?.source_text||''),[quickBusy,setQuickBusy]=useState(false);
  const [restored,setRestored]=useState(false),[notice,setNotice]=useState('');
  const submitting=useRef(false),formRef=useRef<HTMLFormElement>(null);
  const routeGeometry=useRef<RoadRoute|null>(null);
@@ -99,7 +103,7 @@ export function ListingForm({user,demo,seed,onCreated}:{user:User|null;demo:bool
   setRestored(true);
  },[user?.id]);
  useEffect(()=>{if(restored&&!submitting.current&&user){try{localStorage.setItem('elogistika-draft-'+user.id,JSON.stringify({draft,stops,guides,kind,lots,handling}));}catch{}}},[draft,stops,guides,kind,lots,handling,user?.id,restored]);
- const update=(key:string,value:string|boolean)=>setDraft(d=>({...d,[key]:key==='volume'&&value===''?'86':key==='length'&&value===''?'13.6':value}));
+ const update=(key:string,value:string|boolean)=>setDraft(d=>({...d,[key]:value}));
  const text=(key:keyof typeof draft,props:Record<string,unknown>={})=><input value={String(draft[key])} onChange={e=>update(key,e.target.value)} {...props}/>;
  const select=(key:keyof typeof draft,values:Record<string,string>)=><select value={String(draft[key])} onChange={e=>update(key,e.target.value)}>{Object.entries(values).map(([k,v])=><option value={k} key={k}>{v}</option>)}</select>;
  function changeStops(next:Stop[]){
@@ -110,6 +114,30 @@ export function ListingForm({user,demo,seed,onCreated}:{user:User|null;demo:bool
    if(lots.length)setLots(current=>remapCargoLots(current,stops,next));
   }
   setStops(next);
+ }
+ async function resolveQuickPlace(label:string):Promise<Stop>{
+  const known=Object.entries(cities).find(([name])=>name.toLocaleLowerCase('uz')===label.toLocaleLowerCase('uz'));
+  if(known)return {label:known[0],point:known[1],note:'',confirmed:true};
+  const result=await api<{items:Stop[]}>('geocode','GET',undefined,{q:label});
+  if(!result.items[0])throw new Error(`${label} xaritada topilmadi. Uni xaritadan belgilang.`);
+  return {...result.items[0],confirmed:true};
+ }
+ async function applyQuickText(){
+  if(quickText.trim().length<8){setError("Telegram e'lon matnini kiriting.");return;}
+  setQuickBusy(true);setError('');
+  try{
+   const parsed=parseListingText(quickText),nextStops:Stop[]=[];
+   for(const label of [parsed.origin,...parsed.waypoints,parsed.destination].filter((value):value is string=>Boolean(value)))nextStops.push(await resolveQuickPlace(label));
+   if(nextStops.length>=2)changeStops(nextStops);
+   setDraft(current=>({...current,title:parsed.title||current.title,weight:parsed.weight?String(parsed.weight):current.weight,
+    body:parsed.body||current.body,price:parsed.price?String(parsed.price):'',price_currency:parsed.currency||current.price_currency,
+    price_label:parsed.price_label||'',vehicle_count:String(parsed.vehicle_count||1),payment_term:parsed.payment_term||current.payment_term,
+    temp_min:parsed.temp_min==null?current.temp_min:String(parsed.temp_min),temp_max:parsed.temp_max==null?current.temp_max:String(parsed.temp_max),
+    description:[parsed.customs_place?`Bojxona: ${parsed.customs_place}`:'',parsed.requirements.join(', ')].filter(Boolean).join('. ')||current.description,
+    requirements:{items:parsed.requirements,customs_place:parsed.customs_place||''},source_text:parsed.source_text}));
+   const missing=[nextStops.length<2?'A va B manzil':'',!parsed.title?'yuk nomi':'',!parsed.weight?'vazn':''].filter(Boolean);
+   setNotice(missing.length?`Matn ajratildi. Faqat ${missing.join(', ')}ni to'ldiring.`:"Matn ajratildi. Ma'lumotlarni tekshirib davom eting.");
+  }catch(e){setError((e as Error).message);}finally{setQuickBusy(false);}
  }
  async function applyVehicle(){
   if(presetLoading)return;
@@ -125,7 +153,7 @@ export function ListingForm({user,demo,seed,onCreated}:{user:User|null;demo:bool
  function payload(detailsOnly=false){
   const fields=draft;
   const capacity=kind==='cargo'&&lots.length?lotPeak(lots,stops.length):{weight:Number(draft.weight),volume:Number(draft.volume),length:Number(draft.length)};
-  const base=listingSchema.parse({...fields,...capacity,id:id.current,kind,origin:stops[0].label,destination:stops.at(-1)!.label,
+   const base=listingSchema.parse({...fields,...capacity,vehicle_count:Number(draft.vehicle_count||1),id:id.current,kind,origin:stops[0].label,destination:stops.at(-1)!.label,
    pickup:stops[0].point,dropoff:stops.at(-1)!.point,stops,route_geometry:routeGeometry.current?.route,route_guides:guides.length?guides:undefined,cargo_lots:kind==='cargo'&&lots.length?lots:undefined,
    price:detailsOnly?0:Number(draft.price||0),payment:detailsOnly?'cash':draft.payment,payment_term:detailsOnly?'Kelishiladi':draft.payment_term,description:detailsOnly?'':draft.description,departure:departureISO(draft.departure),temp_min:draft.body!=='ref'||draft.temp_min===''?null:Number(draft.temp_min),temp_max:draft.body!=='ref'||draft.temp_max===''?null:Number(draft.temp_max)});
   const extras=readHandling(handling,kind);
@@ -150,7 +178,6 @@ export function ListingForm({user,demo,seed,onCreated}:{user:User|null;demo:bool
    }
    if(demo)throw new Error('Demo rejimda e’lon saqlanmaydi. Neon bazasini ulang.');
    if(!user)throw new Error('E’lon berish uchun hisobingizga kiring.');
-   if(routeReady!==currentRouteKey)throw new Error('Joylash uchun yo‘l marshrutini hisoblang. Qoralama saqlangan.');
    submitting.current=true;setBusy(true);const {item}=await api<{item:Listing}>(seed?.edit?'listing-replace':'listings',seed?.edit?'PATCH':'POST',payload());
    try{localStorage.removeItem('elogistika-draft-'+user.id);}catch{}
    setRestored(false);onCreated(item);
@@ -162,11 +189,13 @@ export function ListingForm({user,demo,seed,onCreated}:{user:User|null;demo:bool
    <span className="listing-progress-icon">{step>index?<Check size={17}/>:<Icon size={17}/>}</span><span>{label}</span>
   </li>)}
  </ol>
+ {step===2&&<div className="form-grid three simple-price-options"><Field label="Valyuta"><select value={String(draft.price_currency)} onChange={e=>update('price_currency',e.target.value)}><option value="UZS">so'm (UZS)</option><option value="USD">dollar (USD)</option><option value="EUR">yevro (EUR)</option><option value="RUB">rubl (RUB)</option><option value="KZT">tenge (KZT)</option></select></Field><Field label="Mashina soni">{text('vehicle_count',{type:'number',min:1,max:100,step:1})}</Field><Field label="Vazn hisobi"><select value={String(draft.weight_scope)} onChange={e=>update('weight_scope',e.target.value)}><option value="total">Jami vazn</option><option value="per_vehicle">Har bir mashinaga</option></select></Field></div>}
  <div className="listing-stage" key={step}>
+ {step===0&&<details className="dispatch-disclosure quick-listing" open={!source}><summary>Telegramdagi tayyor e'lon matnidan to'ldirish</summary><div><textarea rows={6} value={quickText} onChange={e=>setQuickText(e.target.value)} maxLength={6000} placeholder={"Masalan:\n🇺🇿 Namangan ➜ 🇦🇿 Baku\n📦 Yuk: yong'oq · 22 tonna\n🚛 1 ta tent kerak\n💰 Fraxt: 4800 USD"}/><button type="button" className="secondary full" disabled={quickBusy} onClick={()=>void applyQuickText()}>{quickBusy?'Manzillar topilmoqda…':"Matndan avtomatik to'ldirish"}</button><small>Topilgan ma'lumotlar formaga tushadi. Yetishmagan qismini o'zingiz to'ldirasiz.</small></div></details>}
  {step===0&&<><div className="segmented"><button type="button" disabled={user?.role==='driver'} className={kind==='cargo'?'active':''} onClick={()=>setKind('cargo')}><Package size={19}/> Yuk beraman</button><button type="button" disabled={user?.role==='shipper'} className={kind==='truck'?'active':''} onClick={()=>{if(kind==='truck')return;setKind('truck');update('weight','');update('volume','');update('length','');update('vehicle','fura');}}> <Truck size={19}/> Mashinam bor</button></div><Field label={kind==='cargo'?'Yuk nomi':'Transport nomi'}>{text('title',{required:true,minLength:3,maxLength:120,placeholder:kind==='cargo'?'Masalan, qadoqlangan mebel':'Masalan, MAN TGX — 20 tonna'})}</Field><Field label="Jo‘nash yoki yuk tayyor bo‘lish vaqti" icon={<CalendarDays size={15}/>} hint="Vaqt qurilmangizning mahalliy vaqtida kiritiladi.">{text('departure',{type:'datetime-local',required:true})}</Field>{kind==='truck'&&user&&!demo&&<button type="button" className="text-button" disabled={presetLoading} onClick={()=>void applyVehicle()}><Truck size={16}/> Saqlangan mashinani qo‘llash</button>}{kind==='truck'&&garage.length>0&&<Field label="Garajdan mashinani tanlash"><select defaultValue="" onChange={e=>{const a=garage.find(a=>a.id===e.target.value);if(a?.kind==='vehicle')setDraft(d=>({...d,...a.data,weight:String(a.data.weight),volume:String(a.data.volume),length:String(a.data.length)}));}}><option value="">Mashina tanlang</option>{garage.map(a=><option key={a.id} value={a.id}>{a.data.title}</option>)}</select></Field>}<HandlingFields value={handling} onChange={setHandling} kind={kind} part="time"/><RouteEditor initialRoute={routeReady===currentRouteKey?routeGeometry.current??undefined:undefined} stops={stops} onChange={changeStops} guides={guides} onGuidesChange={setGuides} demo={demo} onReadyChange={(key,road)=>{setRouteReady(key);routeGeometry.current=road||null;}}/>{notice&&<p className="notice" role="status">{notice}</p>}</>}
  {step===1&&<><p className="muted">{kind==='truck'?'Hozir yuk olishga ajratilgan bo‘sh sig‘imni kiriting. Har bir yo‘l segmentidagi band yuklar alohida hisoblanadi.':'Yukning haqiqiy vazni va egallaydigan joyini kiriting.'}</p><HandlingFields value={handling} onChange={setHandling} kind={kind} part="cargo"/>{kind==='cargo'&&<label className="check"><input type="checkbox" checked={lots.length>0} onChange={e=>setLots(e.target.checked?[{title:draft.title||'Yuk partiyasi',pickup_stop:0,dropoff_stop:stops.length-1,weight:Number(draft.weight),volume:Number(draft.volume),length:Number(draft.length)}]:[])}/> Yukni bir nechta bekatda ortish yoki tushirish</label>}
  {kind==='cargo'&&!lots.length&&<PackageCalculator onApply={(weight,volume,length)=>setDraft(d=>({...d,weight:String(weight),volume:String(volume),length:String(length)}))}/>}
- {kind==='cargo'&&lots.length?<CargoLots lots={lots} stops={stops} onChange={setLots}/>:(<div className="form-grid three"><Field label="Vazn, tonna">{text('weight',{type:'number',min:.01,max:100,step:.01,required:true})}</Field><Field label="Hajm, m³">{text('volume',{type:'number',min:.01,max:300,step:.01,required:true})}</Field><Field label="Uzunlik, m">{text('length',{type:'number',min:.01,max:30,step:.01,required:true})}</Field></div>)}
+ {kind==='cargo'&&lots.length?<CargoLots lots={lots} stops={stops} onChange={setLots}/>:(<div className="form-grid three"><Field label="Vazn, tonna">{text('weight',{type:'number',min:.01,max:100,step:.01,required:true})}</Field><Field label="Hajm, m³ (ixtiyoriy)" hint="Bilmasangiz 0 qoldiring.">{text('volume',{type:'number',min:0,max:300,step:.01})}</Field><Field label="Uzunlik, m (ixtiyoriy)" hint="Bilmasangiz 0 qoldiring.">{text('length',{type:'number',min:0,max:30,step:.01})}</Field></div>)}
  <div className="form-grid"><Field label="Kuzov turi">{select('body',bodies)}</Field><Field label="Transport turi" hint="Turini o‘zgartirsangiz haqiqiy sig‘imni qayta tekshiring.">{select('vehicle',vehicles)}</Field></div>{draft.body==='ref'&&<div className="form-grid"><Field label="Minimal harorat, °C">{text('temp_min',{type:'number',min:-40,max:40,required:true})}</Field><Field label="Maksimal harorat, °C">{text('temp_max',{type:'number',min:-40,max:40,required:true})}</Field></div>}<div className="workflow-section"><Field label="Yuk / transport rasmlari (3 tagacha)"><input type="file" accept="image/jpeg,image/png,image/webp" disabled={photos.length>=3} onChange={async e=>{const file=e.target.files?.[0];if(!file)return;const f=new FormData();f.set('photo',file);try{const image=await proofImage(f);if(image)setPhotos(p=>[...p,image].slice(0,3));}catch(e){setError((e as Error).message);}}}/></Field><div className="photo-grid">{photos.map((photo,i)=><div key={i}><img src={photo} alt={'E’lon rasmi '+(i+1)}/><button type="button" className="text-button" onClick={()=>setPhotos(p=>p.filter((_,n)=>n!==i))}>Olib tashlash</button></div>)}</div></div><details className="listing-options"><summary><SlidersHorizontal size={16}/> Qo‘shimcha sozlamalar <ChevronDown size={16}/></summary><div><Field label="Yuklash usuli">{select('loading',{rear:'Orqadan',side:'Yondan',top:'Tepadan'})}</Field>{kind==='truck'&&<Field label="Davlat raqami">{text('plate',{maxLength:20,placeholder:'01 A 123 BC'})}</Field>}<label className="check"><input type="checkbox" checked={draft.dogruz} onChange={e=>update('dogruz',e.target.checked)}/>{kind==='truck'?'Yo‘l-yo‘lakay qo‘shimcha yuk olaman':'Dogruz sifatida yuborish mumkin'}</label></div></details></>}
  {step===2&&<><div className="route-summary"><MapPin size={20}/><span>{stops[0].label} <span className="muted">→</span> {stops.at(-1)!.label}<small>{draft.title} · {kind==='cargo'&&lots.length?lotPeak(lots,stops.length).weight:draft.weight} t · {stops.length} ta bekat {routeReady===currentRouteKey&&routeGeometry.current?` · ${routeGeometry.current.distance_km} km`:null}</small></span></div>{routePending&&<p className="fine" role="status">Yo‘l hisoblanmoqda. To‘lov shartlarini kiritavering.</p>}{routeError&&<div className="dispatch-attention"><span>{routeError} Qoralama saqlangan.</span><button type="button" className="text-button" onClick={()=>retryRoute(n=>n+1)}>Yo‘lni qayta hisoblash</button></div>}<p className="notice"><Phone size={16}/> {user?.name||"Hisobga kiring"} · {user?.phone||"Telefon tasdiqlanmagan"}</p><Field label="Narx, so‘m" icon={<Wallet size={15}/>} hint="Narxni kelishish uchun bo‘sh qoldiring.">{text('price',{type:'number',min:0,max:1000000000,step:1,placeholder:'1 800 000'})}</Field><div className="form-grid"><Field label="To‘lov shakli">{select('payment',payments)}</Field><Field label="To‘lov muddati">{text('payment_term',{required:true,maxLength:120})}</Field></div><HandlingFields value={handling} onChange={setHandling} kind={kind} part="payment"/><details className="listing-options"><summary><SlidersHorizontal size={16}/> Izoh va shoshilinchlik <ChevronDown size={16}/></summary><div><Field label="Izoh"><textarea value={draft.description} maxLength={1500} rows={3} onChange={e=>update('description',e.target.value)} placeholder="Yuk xususiyatlari, manzil va aloqa uchun qulay vaqt"/></Field><label className="check"><input type="checkbox" checked={draft.urgent} onChange={e=>update('urgent',e.target.checked)}/> Shoshilinch e’lon</label></div></details><p className="fine">E’lon jo‘nash vaqtidan 48 soat keyin qidiruvdan olinadi. Telefon profilingizdan olinadi. Narx platformada yechilmaydi — to‘lovni tomonlar kelishadi.</p></>}
  </div>

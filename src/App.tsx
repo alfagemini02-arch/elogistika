@@ -1,22 +1,30 @@
 import { LocateFixed } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { Map as MapIcon, Truck, Package, Bookmark, UserRound, Plus, Search, SlidersHorizontal, ArrowUpDown, ChevronRight, X, Moon, Sun, ShieldCheck, Phone, Flag, Weight, Box, Ruler, CalendarDays, Banknote, Navigation, WifiOff, Info, Check, Menu, RefreshCw, Star, ArrowLeft } from 'lucide-react';
-import { bodies, cities, payments, roles, vehicles, states, money, prettyDate, matchCargo, type User, type Listing, type Preferences } from './domain';
-import { api, ApiError, getToken, saveAuth, clearAuth, cacheListings, cachedListings, flushQueue, queueAction, telegram } from './client';
+import { bodies, cities, payments, roles, vehicles, states, money, prettyDate, matchCargo, displayLocationLabel, type User, type Listing, type Preferences } from './domain';
+import { api, ApiError, getToken, saveAuth, clearAuth, cacheListings, cachedListings, flushQueue, queueAction, telegram, startNativeTracking, stopNativeTracking, startBrowserTracking, stopBrowserTracking } from './client';
 import { demoListings } from './demo';
 import { Modal, AuthForm, ListingForm, OfferForm, Field, ErrorText, SetPasswordForm } from './Forms';
 import { Questions, RelevantListings } from './WorkspaceTools';
 import Dashboard, { Empty } from './Dashboard';
 import RouteDetails from './RouteDetails';
 import { initializeTelegramView } from './telegram';
+import { listingPriceLabel } from './listingText';
 const LogisticsMap=lazy(()=>import('./Map'));
 const AdminPortal=lazy(()=>import('./AdminPortal'));
 type FeedPage={items:Listing[];demo:boolean;nextCursor?:string|null};
 type ModalName='auth'|'create'|'offer'|'report'|'about'|'set-password'|'relevant'|null;
+const presentListing=(item:Listing):Listing=>({
+ ...item,
+ origin:displayLocationLabel(item.origin,item.pickup),
+ destination:displayLocationLabel(item.destination,item.dropoff),
+ stops:item.stops?.map(stop=>({...stop,label:displayLocationLabel(stop.label,stop.point)}))
+});
+const presentListings=(items:Listing[])=>items.map(presentListing);
 
 export default function App(){return window.location.pathname.replace(/\/+$/,'')==='/admin'?<Suspense fallback={<p>Admin panel yuklanmoqda…</p>}><AdminPortal/></Suspense>:<PublicApp/>;}
 function PublicApp(){
- const [items,setItems]=useState<Listing[]>([]),[mine,setMine]=useState<Listing[]>([]),[selected,setSelected]=useState<Listing|null>(null);
+ const [items,setItems]=useState<Listing[]>([]),[mine,setMine]=useState<Listing[]>([]),[liveDrivers,setLiveDrivers]=useState<Listing[]>([]),[selected,setSelected]=useState<Listing|null>(null);
  const [detailOpen,setDetailOpen]=useState(false),[feedRevision,setFeedRevision]=useState(0);
  const freshFeed=useRef(false);
  const [user,setUser]=useState<User|null>(()=>{
@@ -61,19 +69,19 @@ function PublicApp(){
    const r=await api<FeedPage>('listings','GET',undefined,{...JSON.parse(feedKey),...(fresh||freshFeed.current?{fresh:'1'}:{})},controller.signal);
    if(version!==feedVersion.current)return;
    cursor.current=r.nextCursor??null;expandedFeed.current=false;freshFeed.current=false;
-   setItems(r.items);setDemo(r.demo);setHasMore(!!cursor.current);setStale(false);setError('');
+    setItems(presentListings(r.items));setDemo(r.demo);setHasMore(!!cursor.current);setStale(false);setError('');
    void cacheListings(r.items,r.demo,feedKey);
   }catch(e){
    if(version!==feedVersion.current||controller.signal.aborted)return;
    const cache=await cachedListings(feedKey);if(version!==feedVersion.current)return;
-   if(cache){setItems(cache.items);setDemo(cache.demo);setStale(true);}
+    if(cache){setItems(presentListings(cache.items));setDemo(cache.demo);setStale(true);}
    setError((e as Error).message);
   }finally{
    if(feedRequest.current===controller)feedRequest.current=null;
    if(version===feedVersion.current)setLoading(false);
   }
  },[feedKey]);
- const loadMine=useCallback(async()=>{if(!user){setMine([]);return;}if(!navigator.onLine)return;try{const r=await api<{items:Listing[]}>('mine');setMine(r.items);}catch(e){if(e instanceof ApiError&&e.status===401){setUser(null);void clearAuth();}else notify((e as Error).message);}},[user?.id,notify]);
+ const loadMine=useCallback(async()=>{if(!user){setMine([]);return;}if(!navigator.onLine)return;try{const r=await api<{items:Listing[]}>('mine');setMine(presentListings(r.items));}catch(e){if(e instanceof ApiError&&e.status===401){setUser(null);void clearAuth();}else notify((e as Error).message);}},[user?.id,notify]);
  useEffect(()=>{
   if(!showMap)return;
   const initial=setTimeout(()=>void refresh(),300);
@@ -106,9 +114,14 @@ function PublicApp(){
   const tick=()=>{if(document.visibilityState!=='visible')return;navigator.geolocation.getCurrentPosition(async p=>{if(!alive)return;const b={id:tripId,point:[p.coords.longitude,p.coords.latitude],recorded_at:new Date(p.timestamp).toISOString()};try{if(!navigator.onLine){await queueAction(user.id,'gps',b);return;}await api('gps','POST',b);}catch(e){if(!(e instanceof ApiError))await queueAction(user.id,'gps',b).catch(()=>{});}},()=>{if(alive)notify('GPS olinmadi. Brauzerda joylashuv ruxsatini tekshiring.');},{enableHighAccuracy:true,timeout:15000,maximumAge:30000});};tick();const id=setInterval(tick,60000);return()=>{alive=false;clearInterval(id);};
  },[user?.id,user?.tracking_trip,notify]);
  useEffect(()=>{
+  if(view!=='map'||!user||demo){setLiveDrivers([]);return;}
+  let alive=true;const load=()=>api<{items:Listing[]}>('driver-map').then(r=>{if(alive)setLiveDrivers(presentListings(r.items));}).catch(()=>{});
+  void load();const timer=setInterval(load,30000);return()=>{alive=false;clearInterval(timer);};
+ },[view,user?.id,demo]);
+ useEffect(()=>{
   setMatchLoading(false);if(!selected||selected.kind!=='truck'){setMatches([]);setBackhaul([]);return;}let alive=true;setMatches([]);setBackhaul([]);
   if(demo){setMatches(demoListings.map(c=>matchCargo(selected,c)).filter((m):m is NonNullable<typeof m>=>!!m));return;}
-  if(!user)return;setMatchLoading(true);api<{items:{cargo:Listing;detour:number}[];backhaul:Listing[]}>('matches','GET',undefined,{id:selected.id}).then(r=>{if(alive){setMatches(r.items);setBackhaul(r.backhaul);}}).catch(e=>{if(alive)notify(e.message);}).finally(()=>{if(alive)setMatchLoading(false);});return()=>{alive=false;};
+   if(!user)return;setMatchLoading(true);api<{items:{cargo:Listing;detour:number}[];backhaul:Listing[]}>('matches','GET',undefined,{id:selected.id}).then(r=>{if(alive){setMatches(r.items.map(entry=>({...entry,cargo:presentListing(entry.cargo)})));setBackhaul(presentListings(r.backhaul));}}).catch(e=>{if(alive)notify(e.message);}).finally(()=>{if(alive)setMatchLoading(false);});return()=>{alive=false;};
  },[selected?.id,user?.id,demo,notify]);
  useEffect(()=>{
   setDetailError('');
@@ -168,8 +181,9 @@ function PublicApp(){
   // Ignore requests for the previous (often opposite-kind) feed and bypass CDN cache.
   feedVersion.current++;feedRequest.current?.abort();feedRequest.current=null;freshFeed.current=true;
   resetFilters();setSort('new');chooseKind(item.kind);setFilters(false);setFeedRevision(value=>value+1);
-  setMine(current=>[item,...current.filter(entry=>entry.id!==item.id)]);
-  closeModal();select(item);notify('E’loningiz joylandi va xaritada ochildi.');
+  const presented=presentListing(item);
+  setMine(current=>[presented,...current.filter(entry=>entry.id!==item.id)]);
+  closeModal();select(presented);notify("E'loningiz joylandi va xaritada ochildi.");
  };
  async function showRelevant(){
   if(!user){navigate('profile');return;}
@@ -199,7 +213,7 @@ function PublicApp(){
    if(version!==feedVersion.current)return;
    setItems(current=>{
     const ids=new Set(current.map(item=>item.id));
-    return [...current,...r.items.filter(item=>!ids.has(item.id))];
+    return [...current,...presentListings(r.items).filter(item=>!ids.has(item.id))];
    });
    expandedFeed.current=true;cursor.current=r.nextCursor??null;setHasMore(!!cursor.current);
   }catch(e){if(!controller.signal.aborted)notify((e as Error).message);}finally{
@@ -213,9 +227,10 @@ function PublicApp(){
  const onCreateAuth=(u:User)=>{setUser(u);closeModal();if(!u.onboarding_complete){setView('profile');notify('Avval telefon va rolingizni tasdiqlang.');}else setModal('create');};
  const selectedTripLocation=selected&&user&&locationState?.id===selected.id?locationState:null;
  const selectedItem=selected&&selectedTripLocation?{...selected,position:selectedTripLocation.position,gps_at:selectedTripLocation.gps_at}:selected;
+ const baseMapItems=[...visible,...liveDrivers.filter(driver=>!visible.some(item=>item.id===driver.id))];
  const mapItems=selectedItem
-  ?visible.some(i=>i.id===selectedItem.id)?visible.map(i=>i.id===selectedItem.id?selectedItem:i):[...visible,selectedItem]
-  :visible;
+  ?baseMapItems.some(i=>i.id===selectedItem.id)?baseMapItems.map(i=>i.id===selectedItem.id?selectedItem:i):[...baseMapItems,selectedItem]
+  :baseMapItems;
  return <div className="app-shell"><aside className="rail"><button className="brand-mark" aria-label="E-Logistika bosh sahifa" onClick={()=>navigate('map')}><img src="/icon.svg" alt="E-Logistika"/></button><nav><Nav icon={<Package/>} label="E’lonlar" active={view==='list'} onClick={()=>navigate('list')}/><Nav icon={<MapIcon/>} label="Xarita" active={view==='map'} onClick={()=>navigate('map')}/><Nav icon={<Truck/>} label="Reyslarim" active={view==='trips'} onClick={()=>navigate('trips')}/><Nav icon={<Bookmark/>} label="Saqlangan" active={view==='saved'} onClick={()=>navigate('saved')}/><Nav icon={<UserRound/>} label="Profil" active={view==='profile'} onClick={()=>navigate('profile')}/></nav><div className="rail-bottom"><button className="icon-button" aria-label={dark?'Kunduzgi rejim':'Tungi rejim'} onClick={()=>setDark(!dark)}>{dark?<Sun size={21}/>:<Moon size={21}/>}</button><button className="icon-button" aria-label="Loyiha haqida" onClick={()=>setModal('about')}><Info size={21}/></button></div></aside>
  <header className="header"><div className="wordmark"><img src="/icon.svg" alt=""/>E-<span>Logistika</span></div><span className="header-divider"/><p>Yuk va transportni birlashtiruvchi raqamli platforma</p><div className="header-actions"><span className={`connection ${offline?'offline':''}`}><i/>{offline?'Oflayn':demo?'Namuna rejimi' :expandedFeed.current?'Qo‘shimcha sahifalar ochiq':'Har 30 soniyada yangilanadi'}</span><button className="primary" onClick={()=>setModal('create')}><Plus size={18}/> <span>E’lon berish</span></button><button className="avatar" aria-label="Profilni ochish" onClick={()=>navigate('profile')}>{user?user.name.charAt(0):<UserRound size={21}/>}</button></div></header>
  <main className={`main ${showMap?'map-view':'page-view'} ${view==='map'?'dedicated-map':'dedicated-list'}`}>
@@ -288,19 +303,26 @@ function PublicApp(){
  </div>;
 }
 function Nav({icon,label,active,onClick}:{icon:ReactNode;label:string;active:boolean;onClick:()=>void}){return <button className={`nav-item ${active?'active':''}`} aria-current={active?'page':undefined} onClick={onClick}>{icon}<span>{label}</span></button>;}
-function ListingRow({item:i,selected,onSelect,saved,onSave}:{item:Listing;selected:boolean;onSelect:()=>void;saved:boolean;onSave:()=>void}){return <article className={`listing-row ${selected?'selected':''}`}><button className="listing-main" onClick={onSelect}><span className={`listing-symbol ${i.kind}`}>{i.kind==='cargo'?<Package size={23}/>:<Truck size={23}/>}</span><span className="listing-copy"><span className="listing-route">{i.origin} <span>→</span> {i.destination}</span><strong>{i.title}</strong><span className="listing-meta">{i.kind==='truck'?i.free_weight:i.weight} t {i.kind==='truck'?'bo‘sh':''}<i/> {bodies[i.body]} <i/> {payments[i.payment]}</span><span className="listing-owner">{i.verified&&<ShieldCheck size={12}/>} {roles[i.owner_role]}{i.urgent&&<b>Shoshilinch</b>}</span></span><span className="listing-price">{i.price?money(i.price):'Kelishiladi'}{i.price>0&&<small>so‘m</small>}<ChevronRight size={16}/></span></button><button className={`save-row ${saved?'saved':''}`} aria-label={saved?'Saqlanganlardan olib tashlash':'E’lonni saqlash'} onClick={onSave}><Bookmark size={15} fill={saved?'currentColor':'none'}/></button></article>;}
+function ListingRow({item:i,selected,onSelect,saved,onSave}:{item:Listing;selected:boolean;onSelect:()=>void;saved:boolean;onSave:()=>void}){
+ const price=listingPriceLabel(i);
+ return <article className={`listing-row ${selected?'selected':''}`}><button className="listing-main" onClick={onSelect}><span className={`listing-symbol ${i.kind}`}>{i.kind==='cargo'?<Package size={23}/>:<Truck size={23}/>}</span><span className="listing-copy"><span className="listing-route">{i.origin} <span>➜</span> {i.destination}</span><strong>{i.title}</strong><span className="listing-meta">{i.kind==='truck'?i.free_weight:i.weight} t {i.kind==='truck'?'bo‘sh':''}<i/> {bodies[i.body]} <i/> {payments[i.payment]}</span><span className="listing-owner">{i.verified&&<ShieldCheck size={12}/>} {roles[i.owner_role]}{i.urgent&&<b>Shoshilinch</b>}</span></span><span className="listing-price">{price}<ChevronRight size={16}/></span></button><button className={`save-row ${saved?'saved':''}`} aria-label={saved?'Saqlanganlardan olib tashlash':'E’lonni saqlash'} onClick={onSave}><Bookmark size={15} fill={saved?'currentColor':'none'}/></button></article>;
+}
 function Detail({item:i,user,demo,saved,onSave,onClose,onOffer,onLogin,onReport,onMessage,matches,backhaul,matchLoading,onSelect,onLocate}:{item:Listing;user:User|null;demo:boolean;saved:boolean;onSave:()=>void;onClose:()=>void;onOffer:()=>void;onLogin:()=>void;onReport:()=>void;onMessage:(s:string)=>void;matches:{cargo:Listing;detour:number}[];backhaul:Listing[];matchLoading:boolean;onSelect:(i:Listing)=>void;onLocate?:()=>void}){
- const [contact,setContact]=useState(''),[busy,setBusy]=useState(false),[expanded,setExpanded]=useState(i.owner_id===user?.id&&i.kind==='truck');
+ const [contact,setContact]=useState(''),[busy,setBusy]=useState(false),[trackingBusy,setTrackingBusy]=useState(false),[expanded,setExpanded]=useState(i.owner_id===user?.id&&i.kind==='truck');
+ const priceLabel=listingPriceLabel(i);
  const getContact=async()=>{if(demo){onMessage('Namuna e’lonida haqiqiy telefon raqami yo‘q.');return;}if(!user){onLogin();return;}setBusy(true);try{const r=await api<{phone:string}>('contact','GET',undefined,{id:i.id});if(!r.phone)onMessage('E’lon egasi telefonini hali kiritmagan.');else setContact(r.phone);}catch(e){onMessage((e as Error).message);}finally{setBusy(false);}};
- const openTelegramChat=async()=>{if(demo){onMessage('Namuna e’lonida haqiqiy Telegram profili yo‘q.');return;}if(!user){onLogin();return;}setBusy(true);try{const {telegram_link}=await api<{telegram_link:string}>('telegram-contact','GET',undefined,{id:i.id});const app=telegram();if(app?.initData&&app.openTelegramLink&&telegram_link.startsWith('https://t.me/'))app.openTelegramLink(telegram_link);else window.location.assign(telegram_link);}catch(e){onMessage((e as Error).message);}finally{setBusy(false);}};
+ const openTelegramChat=async()=>{if(demo){onMessage("Namuna e'lonida haqiqiy Telegram profili yo'q.");return;}if(!user){onLogin();return;}setBusy(true);try{const {telegram_link}=await api<{telegram_link:string}>('telegram-contact','POST',{id:i.id});onMessage("Murojaatingiz e'lon egasiga yetkazildi.");if(!telegram_link)return;const app=telegram();if(app?.initData&&app.openTelegramLink&&telegram_link.startsWith('https://t.me/'))app.openTelegramLink(telegram_link);else if(window.__ELOGISTIKA_MOBILE__){window.FlutterBridge?.postMessage(JSON.stringify({type:'open-external',url:telegram_link}));}else window.location.assign(telegram_link);}catch(e){onMessage((e as Error).message);}finally{setBusy(false);}};
+ const startTracking=async()=>{setTrackingBusy(true);try{const r=await api<{token:string;upload_url:string;listing_id:string}>('tracking-session','POST',{listing_id:i.id,visibility:'market'});if(window.__ELOGISTIKA_MOBILE__)startNativeTracking(r.upload_url,r.token,r.listing_id);else if(!startBrowserTracking(r.upload_url,r.token,onMessage))throw new Error("Qurilmada GPS xizmati mavjud emas.");onMessage(window.__ELOGISTIKA_MOBILE__?'Jonli kuzatuv yoqildi. Ilova yopilganda ham ishlaydi.':"Jonli kuzatuv yoqildi. Brauzer sahifasi ochiq turganda joylashuv yangilanadi.");}catch(e){onMessage((e as Error).message);}finally{setTrackingBusy(false);}};
+ const stopTracking=async()=>{setTrackingBusy(true);try{await api('tracking-session','DELETE',{listing_id:i.id});stopNativeTracking();stopBrowserTracking();onMessage("Jonli kuzatuv to'xtatildi.");}catch(e){onMessage((e as Error).message);}finally{setTrackingBusy(false);}};
  return <section className={`detail-panel ${expanded?'expanded':''}`} aria-label="E’lon tafsilotlari"><div className="detail-head"><span className={`listing-symbol ${i.kind}`}>{i.kind==='truck'?<Truck size={26}/>:<Package size={26}/>}</span><div><span>{i.origin} → {i.destination}</span><h2>{i.title}</h2></div><button className="icon-button" aria-label="E’lonni saqlash" onClick={onSave}><Bookmark size={18} fill={saved?'currentColor':'none'}/></button><button className="icon-button" aria-label="Tafsilotlarni yopish" onClick={onClose}><X size={20}/></button></div>
  <div className="detail-scroll">{i.kind==='truck'&&<div className="capacity"><div><span>Eng band segmentdagi bo‘sh sig‘im</span><strong>{i.free_weight} <small>/ {i.weight} t</small></strong></div><progress aria-label="Bo‘sh sig‘im" value={i.free_weight} max={i.weight}/><small>{i.free_volume} m³ · {i.free_length} m. Tanlangan yuk uchun har bir segment alohida tekshiriladi.</small></div>}
  <div className="detail-specs"><div><Weight size={18}/><small>{i.kind==='cargo'?(i.cargo_lots&&i.cargo_lots.length>1?'Eng katta yuklama':'Yuk vazni'):'Ajratilgan sig‘im'}</small><strong>{i.weight} t</strong></div><div><Truck size={18}/><small>Kuzov turi</small><strong>{bodies[i.body]}</strong></div><div><Banknote size={18}/><small>To‘lov</small><strong>{payments[i.payment]}</strong></div></div>
  <button className="expand-detail" onClick={()=>setExpanded(!expanded)}>{expanded?'Tafsilotlarni qisqartirish':'Barcha tafsilotlar va yo‘nalish'}<ChevronRight size={16}/></button>
  <div className="detail-extra"><div className="detail-owner"><div className="avatar">{i.owner_name?.charAt(0)||'Y'}</div><div><strong>{i.owner_name||user?.name||'Foydalanuvchi'}</strong><small>{roles[i.owner_role]||'E’lon egasi'} {i.verified&&'· Profil tekshirilgan'}</small><small>{i.phone_verified?'Telefon tasdiqlangan · ':''}{i.completed_trips!==undefined?i.completed_trips+' ta yakunlangan reys':''}</small></div>{i.rating&&<span className="rating"><Star size={15}/> {i.rating}</span>}</div><dl><div><dt>Jo‘nash</dt><dd>{prettyDate(i.departure)}</dd></div><div><dt>Hajm / uzunlik</dt><dd>{i.volume} m³ / {i.length} m</dd></div><div><dt>To‘lov muddati</dt><dd>{i.payment_term}</dd></div><div><dt>Yuklash</dt><dd>{{rear:'Orqadan',side:'Yondan',top:'Tepadan'}[i.loading]}</dd></div><div><dt>Masofa</dt><dd>{i.route_kind==='approximate'?'Taxminiy ':''}{i.distance_km} km</dd></div>{i.kind==='truck'&&<div><dt>GPS yangilanishi</dt><dd>{i.gps_at?prettyDate(i.gps_at):'Hali yuborilmagan'}</dd></div>}{i.plate&&<div><dt>Davlat raqami</dt><dd>{i.plate}</dd></div>}{i.body==='ref'&&<div><dt>Harorat</dt><dd>{i.temp_min} … {i.temp_max} °C</dd></div>}</dl>{i.route_kind==='approximate'&&<p className="fine notice">Bu eski e’londagi masofa taxminiy. Xaritada yo‘l marshruti qayta hisoblanadi; eski yozuvdagi masofa avtomatik o‘zgarmaydi.</p>}<RouteDetails item={i}/><p className="description">{i.description||'Qo‘shimcha tavsif kiritilmagan.'}</p>{i.kind==='truck'&&<><h3 className="subheading">Yo‘l ustidagi dogruz <span>{matches.length}</span></h3>{matchLoading?<p className="fine">Mos yuklar qidirilmoqda…</p>:!user&&!demo?<button className="text-button" onClick={onLogin}>Mos yuklarni ko‘rish uchun kiring</button>:!matches.length?<p className="fine">Hozircha sig‘im, kuzov va yo‘nalishga mos yuk yo‘q.</p>:matches.map(m=><button className="match-row" key={m.cargo.id} onClick={()=>onSelect(m.cargo)}><span><strong>{m.cargo.origin} → {m.cargo.destination}</strong><small>{m.cargo.weight} t · taxminiy +{m.detour} km</small></span><b>{money(m.cargo.price)}</b></button>)}{backhaul.length>0&&<><h3 className="subheading">Qaytish yuki nomzodlari</h3><p className="fine">Hozirgi reys tugagach, qaytish uchun yangi transport e’loni yarating. Vaqt va moslikni alohida kelishing.</p>{backhaul.map(b=><button className="match-row" key={b.id} onClick={()=>onSelect(b)}><span>{b.origin} → {b.destination}<small>{b.weight} t</small></span><b>{money(b.price)}</b></button>)}</>}</>}
  {i.photos?.length? <div className="photo-grid">{i.photos.map((src,n)=><img src={src} alt={'E’lon rasmi '+(n+1)} key={n}/>)}</div>:null}{user&&!demo&&<Questions user={user} listing={i}/>}<button className="text-button muted" onClick={onReport}><Flag size={14}/> E’lon ustidan shikoyat</button></div></div>
+ {i.kind==='truck'&&i.owner_id===user?.id&&<div className="tracking-owner-actions"><button type="button" className="primary small" disabled={trackingBusy} onClick={()=>void startTracking()}><LocateFixed size={16}/>{trackingBusy?'Kutilmoqda…':'Mashinam xaritada ko‘rinsin'}</button><button type="button" className="text-button" disabled={trackingBusy} onClick={()=>void stopTracking()}>Kuzatuvni to‘xtatish</button><small>Ommaviy xaritada joylashuv taxminan ko‘rsatiladi. Tasdiqlangan reysda yuk egasiga aniq harakat ochiladi.</small></div>}
  {onLocate&&<button type="button" className="secondary small trip-position-action" onClick={onLocate}><LocateFixed size={16}/> Reys joylashuvi</button>}
- <div className="detail-bottom"><div className="detail-price"><small>{i.price?'Taklif narxi':'Narx'}</small><strong>{i.price?money(i.price):'Kelishiladi'} {i.price>0&&<span>so‘m</span>}</strong></div>{i.owner_id===user?.id?<span className="owner-listing-label">O‘zingizning e’loningiz</span>:<button className="primary telegram-contact" disabled={busy} onClick={()=>void openTelegramChat()}><Navigation size={16}/>{busy?'Ochilmoqda…':'Telegramda bog‘lanish'}</button>}</div>{i.owner_id!==user?.id&&<div className="detail-secondary-actions">{contact?<a className="secondary" href={`tel:${contact}`}><Phone size={16}/>{contact}</a>:<button className="secondary" disabled={busy} onClick={()=>void getContact()}><Phone size={16}/>Kelishuv telefoni</button>}<button className="offer-button" onClick={()=>{if(demo){onMessage('Namuna e’loniga taklif yuborilmaydi. Avval Neon bazasini ulang.');return;}onOffer();}}> {i.kind==='cargo'?'Transport taklif qilish':'Yuk taklif qilish'} <ChevronRight size={15}/></button></div>}
+ <div className="detail-bottom"><div className="detail-price"><small>{i.price?'Taklif narxi':'Narx'}</small><strong>{priceLabel}</strong></div>{i.owner_id===user?.id?<span className="owner-listing-label">O‘zingizning e’loningiz</span>:<button className="primary telegram-contact" disabled={busy} onClick={()=>void openTelegramChat()}><Navigation size={16}/>{busy?'Ochilmoqda…':'Telegramda bog‘lanish'}</button>}</div>{i.owner_id!==user?.id&&<div className="detail-secondary-actions">{contact?<a className="secondary" href={`tel:${contact}`}><Phone size={16}/>{contact}</a>:<button className="secondary" disabled={busy} onClick={()=>void getContact()}><Phone size={16}/>Kelishuv telefoni</button>}<button className="offer-button" onClick={()=>{if(demo){onMessage('Namuna e’loniga taklif yuborilmaydi. Avval Neon bazasini ulang.');return;}onOffer();}}> {i.kind==='cargo'?'Transport taklif qilish':'Yuk taklif qilish'} <ChevronRight size={15}/></button></div>}
  </section>;
 }
 function ReportForm({item,onDone}:{item:Listing;onDone:()=>void}){const [reason,setReason]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);return <form className="form-stack" onSubmit={async e=>{e.preventDefault();setBusy(true);try{await api('reports','POST',{listing_id:item.id,reason});onDone();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}}><p><strong>{item.title}</strong> · {item.origin} → {item.destination}</p><Field label="Sabab va vaziyat"><textarea minLength={10} maxLength={1500} rows={5} required value={reason} onChange={e=>setReason(e.target.value)} placeholder="Nima bo‘lganini batafsil yozing. Shaxsiy maxfiy ma’lumotlarni qo‘shmang."/></Field><ErrorText error={error}/><button className="primary" disabled={busy}>Shikoyat yuborish</button></form>;}

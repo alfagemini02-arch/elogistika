@@ -13,11 +13,12 @@ test('mobile map starts unobstructed and exposes compact quick actions',()=>{
  assert.match(css,/\.dedicated-map \.search-panel\.mobile-open\{display:flex\}/);
 });
 
-test('listing contact opens the owner Telegram profile through an authenticated endpoint',()=>{
+test('listing contact creates a reliable owner notification and chat fallback',()=>{
  const app=read('src/App.tsx'),handler=read('api/handler.ts');
  assert.match(app,/api<\{telegram_link:string\}>\('telegram-contact'/);
- assert.match(handler,/action==='telegram-contact'&&method==='GET'/);
- assert.match(handler,/telegramOwnerLink\(rows\[0\]\.telegram_username,rows\[0\]\.telegram_id\)/);
+ assert.match(handler,/action==='telegram-contact'&&method==='POST'/);
+ assert.match(handler,/createContactRequest\(sql,body\.id,user\.id\)/);
+ assert.match(handler,/telegramContactLink\(listingId\)/);
 });
 
 test('new listings publish to configured channel and group destinations',()=>{

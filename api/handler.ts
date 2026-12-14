@@ -5,7 +5,8 @@ import { neon } from '@neondatabase/serverless';
 import { z } from 'zod';
 
 import { roadRoute, type RoadRoute } from '../src/roadRoute.js';
-import { listingSchema, pointSchema, profileSchema, matchCargo, listingStops, listingRoutePoints, listingLots, handlingSchema, privateHandlingSchema, quoteSchema, cities, drawnRoute, bodies, type Point, type User, type Listing } from '../src/domain.js';
+import { listingSchema, pointSchema, profileSchema, matchCargo, listingStops, listingRoutePoints, listingLots, handlingSchema, privateHandlingSchema, quoteSchema, cities, drawnRoute, bodies, mapLocationLabel, type Point, type User, type Listing } from '../src/domain.js';
+import { listingPriceLabel, parseListingText, type ListingCurrency } from '../src/listingText.js';
 import { demoListings } from '../src/demo.js';
 import { workflowRequest } from '../src/workflowServer.js';
 import { photoSchema, dispatchRequest, flushDispatch, validateTripQuote } from '../src/dispatchServer.js';
@@ -57,11 +58,13 @@ type TelegramSentMessage={message_id:number;message_thread_id?:number};
 const telegramSend=(chatId:number,text:string,markup?:unknown)=>telegramCall<TelegramSentMessage>('sendMessage',{chat_id:chatId,text,reply_markup:markup});
 type TelegramDestination={kind:'channel'|'group';chat_id:string;title:string;username?:string|null;enabled:boolean;is_forum:boolean;settings?:Record<string,unknown>};
 const telegramHtml=(value:unknown)=>String(value??'').replace(/[&<>]/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[char]!));
-const telegramOwnerLink=(username:unknown,telegramId:unknown)=>username?`https://t.me/${String(username).replace(/^@/,'')}`:telegramId?`tg://user?id=${String(telegramId)}`:'';
+const telegramOwnerLink=(username:unknown,telegramId:unknown,message='')=>username?`https://t.me/${String(username).replace(/^@/,'')}${message?`?text=${encodeURIComponent(message)}`:''}`:telegramId?`tg://user?id=${String(telegramId)}`:'';
+const telegramBotUsername=()=>String(process.env.TELEGRAM_BOT_USERNAME||process.env.VITE_TELEGRAM_BOT_USERNAME||'').replace(/^@/,'');
+const telegramContactLink=(listingId:unknown)=>telegramBotUsername()?`https://t.me/${telegramBotUsername()}?start=contact_${String(listingId)}`:'';
 const telegramMapLink=(point:unknown)=>{const value=point as [number,number]|undefined;return Array.isArray(value)&&value.length===2?`https://yandex.uz/maps/?pt=${value[0]},${value[1]}&z=14&l=map`:'';};
 function telegramListingText(row:Record<string,unknown>,closed=false){
- const isCargo=row.kind==='cargo',currentPrice=Number(row.price||0),dateText=new Intl.DateTimeFormat('uz-UZ',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Tashkent'}).format(new Date(String(row.departure))),detailsText=String(row.description||'').trim();
- const lines=[isCargo?'<b>YANGI YUK</b>':'<b>BO’SH TRANSPORT</b>','',`<b>${telegramHtml(row.origin)} -> ${telegramHtml(row.destination)}</b>`,`Yuk/transport: ${telegramHtml(row.title)}`,`Og’irlik: ${Number(row.weight)} tonna`,`Kuzov: ${telegramHtml((bodies as Record<string,string>)[String(row.body)]||row.body)}`,currentPrice?`Narx: ${new Intl.NumberFormat('uz-UZ').format(currentPrice)} so’m`:'Narx: kelishiladi',`Vaqt: ${telegramHtml(dateText)}`,detailsText?telegramHtml(detailsText):'',`E’lon beruvchi: ${telegramHtml(row.owner_name)}${row.verified?' (tasdiqlangan)':''}`,closed?'':'Bog’lanish va xarita tugmalari pastda.',closed?'<b>E’LON YOPILDI</b>':''].filter(Boolean);
+ const isCargo=row.kind==='cargo',dateText=new Intl.DateTimeFormat('uz-UZ',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Tashkent'}).format(new Date(String(row.departure))),detailsText=String(row.description||'').trim(),count=Number(row.vehicle_count||1);
+ const lines=[isCargo?'📦 <b>YANGI YUK</b>':'🚛 <b>BO\'SH TRANSPORT</b>','',`<b>${telegramHtml(row.origin)} ➜ ${telegramHtml(row.destination)}</b>`,`📦 ${telegramHtml(row.title)} · ${Number(row.weight)} t`,`🚛 ${count>1?count+' ta ':''}${telegramHtml((bodies as Record<string,string>)[String(row.body)]||row.body)}${isCargo?' kerak':''}`,`💰 ${telegramHtml(listingPriceLabel(row as {price?:number;price_currency?:string;price_label?:string}))}`,row.payment_term?`💳 ${telegramHtml(row.payment_term)}`:'',`📅 ${telegramHtml(dateText)}`,detailsText?`📌 ${telegramHtml(detailsText)}`:'',`👤 ${telegramHtml(row.owner_name)}${row.verified?' · tasdiqlangan':''}`,closed?'<b>E\'LON YOPILDI</b>':''].filter(Boolean);
  return lines.join('\n');
  /* legacy formatter retained below for old snapshots */
  const cargo=row.kind==='cargo',price=Number(row.price||0),date=new Intl.DateTimeFormat('uz-UZ',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Tashkent'}).format(new Date(String(row.departure)));
@@ -69,7 +72,7 @@ function telegramListingText(row:Record<string,unknown>,closed=false){
  return `${cargo?'📦 <b>YANGI YUK</b>':'🚚 <b>BO‘SH TRANSPORT</b>'}\n\n<b>${telegramHtml(row.title)}</b>\n📍 ${telegramHtml(row.origin)}\n🏁 ${telegramHtml(row.destination)}\n\n⚖️ ${telegramHtml(details)}\n🗓 ${telegramHtml(date)}\n💳 ${price?`${new Intl.NumberFormat('uz-UZ').format(price)} so‘m`:'Kelishiladi'}\n👤 ${telegramHtml(row.owner_name)}${row.verified?' · ✅ tasdiqlangan':''}${closed?'\n\n⛔️ <b>E’LON YOPILDI</b>':''}`;
 }
 function telegramListingButtons(row:Record<string,unknown>,destination:TelegramDestination={kind:'channel',chat_id:'',title:'',enabled:false,is_forum:false},closed=false){
- const listingUrl=String(process.env.APP_URL||'').replace(/\/$/,'')+`/?listing=${row.id}`,contactUrl=telegramOwnerLink(row.telegram_username,row.telegram_id),originUrl=telegramMapLink(row.pickup),destinationUrl=telegramMapLink(row.dropoff);
+ const listingUrl=String(process.env.APP_URL||'').replace(/\/$/,'')+`/?listing=${row.id}`,contactUrl=telegramContactLink(row.id)||telegramOwnerLink(row.telegram_username,row.telegram_id),originUrl=telegramMapLink(row.pickup),destinationUrl=telegramMapLink(row.dropoff);
  const mapButtons=[...(originUrl?[{text:'Qayerdan',url:originUrl}]:[]),...(destinationUrl?[{text:'Qayerga',url:destinationUrl}]:[])],actionButtons=[...(!closed&&contactUrl?[{text:'Bog’lanish',url:contactUrl}]:[]),{text:'E’lonni ochish',url:listingUrl}],closeButtons=!closed&&destination?.kind==='group'&&destination.settings?.auto_close!==false?[{text:'E’lonni yopish',callback_data:`listing_close:${row.id}`}]:[];
  return {inline_keyboard:[mapButtons,actionButtons,closeButtons].filter(buttons=>buttons.length)};
  /* legacy buttons retained below for old snapshots */
@@ -139,7 +142,7 @@ async function promptOwnContact(sql:DB,chatId:number,tgId:number,step:ContactSte
    challenge_id=EXCLUDED.challenge_id,contact_prompt_message_id=EXCLUDED.contact_prompt_message_id,updated_at=now()`;
 }
 async function sendBotAction(sql:DB,chatId:number,tgId:number,action:string){const users=await sql`SELECT * FROM users WHERE telegram_id=${tgId} AND NOT suspended`;const user=users[0];if(!user?.onboarding_complete){await telegramSend(chatId,'Avval ro‘yxatdan o‘ting: telefon raqamingizni yuboring.',contactKeyboard);return;}if(action==='profile')await telegramSend(chatId,`👤 ${user.name}\n📱 ${user.phone}\n🎯 Rol: ${user.role}\n${user.verified?'✅ Tasdiqlangan':'ℹ️ Hali administrator tasdiqlamagan'}`,botMenuMarkup());else if(action==='listings'){const rows=await sql`SELECT kind,title,origin,destination,status FROM listings WHERE owner_id=${user.id} ORDER BY created_at DESC LIMIT 8`;const text=rows.length?'📦 Oxirgi e’lonlaringiz:\n\n'+rows.map((r:any,i:number)=>`${i+1}. ${r.kind==='truck'?'🚚':'📦'} ${r.title}\n${r.origin} → ${r.destination} · ${r.status}`).join('\n\n'):'Sizda hali e’lon yo‘q.';await telegramSend(chatId,text,botMenuMarkup());}else if(action==='gps')await telegramSend(chatId,'📍 GPS ishlatish:\n1. Mini App ichida transport e’lonini yarating.\n2. Reyslarim bo‘limida “GPS ulash”ni bosing.\n3. Shu chatga Telegram “Jonli joylashuv” yuboring.',botMenuMarkup());else if(action==='app')await telegramSend(chatId,'E-Logistika Mini App’ni oching:',botMenuMarkup());else await telegramSend(chatId,'E-Logistika yordam:\n/start — bosh menyu\n/app — ilovani ochish\n/profile — profil\n/listings — e’lonlarim\n/help — yordam',botMenuMarkup());}
-type BotListingDraft={kind?:'cargo'|'truck';origin?:string;destination?:string;pickup?:Point;dropoff?:Point;title?:string;weight?:number;body?:keyof typeof bodies;vehicle_count?:number;price_label?:string;payment_term?:string;details?:string};
+type BotListingDraft={kind?:'cargo'|'truck';origin?:string;destination?:string;pickup?:Point;dropoff?:Point;title?:string;weight?:number;body?:keyof typeof bodies;vehicle_count?:number;price?:number;price_currency?:ListingCurrency;price_label?:string;payment_term?:string;details?:string;temp_min?:number;temp_max?:number;requirements?:Record<string,unknown>;source_text?:string};
 const botLocationKeyboard={keyboard:[[{text:'Joylashuvni yuborish',request_location:true}],[{text:'Bekor qilish'}]],resize_keyboard:true,one_time_keyboard:true,input_field_placeholder:'Manzil yozing yoki lokatsiya yuboring'};
 const botBodyKeyboard={inline_keyboard:[[{text:'Tent',callback_data:'bot_body:tent'},{text:'Ref',callback_data:'bot_body:ref'}],[{text:'Mega / yopiq',callback_data:'bot_body:van'},{text:'Bort',callback_data:'bot_body:bort'}],[{text:'Manipulator',callback_data:'bot_body:manipulator'}],[{text:'Bekor qilish',callback_data:'bot_cancel'}]]};
 function listingBotMenuMarkup(){const appUrl=process.env.APP_URL!;return {inline_keyboard:[[{text:'Yuk e’loni berish',callback_data:'create_cargo'},{text:'Mashina e’loni berish',callback_data:'create_truck'}],[{text:'E-Logistikani ochish',web_app:{url:appUrl}}],[{text:'Profilim',callback_data:'profile'},{text:'E’lonlarim',callback_data:'listings'}],[{text:'Yordam',callback_data:'help'}]]};}
@@ -150,27 +153,72 @@ function botCityPoint(label:string):Point|undefined{
  const key=Object.keys(cities).find(city=>city.toLocaleLowerCase('ru').replace(/[’'`]/g,'')===normalized)||aliases[normalized];
  return key?cities[key]:undefined;
 }
+function knownBotPoint(label:string):Point|undefined{
+ const normalized=label.toLocaleLowerCase('ru').replace(/[’'`]/g,'').replace(/\s+/g,' ').trim();
+ const aliases:Record<string,string>={
+  'ташкент':'Toshkent','тошкент':'Toshkent','самарканд':'Samarqand','самарқанд':'Samarqand','бухара':'Buxoro','бухоро':'Buxoro',
+  'фергана':"Farg'ona",'фарғона':"Farg'ona",'андижан':'Andijon','андижон':'Andijon','наманган':'Namangan','термез':'Termiz','термиз':'Termiz',
+  'москва':'Moskva','питер':'Sankt-Peterburg','санкт-петербург':'Sankt-Peterburg','ростов':'Rostov','краснодар':'Krasnodar',
+  'самара':'Samara','новосибирск':'Novosibirsk','стамбул':'Istanbul','варшава':'Varshava'
+ };
+ const key=Object.keys(cities).find(city=>city.toLocaleLowerCase('ru').replace(/[’'`]/g,'')===normalized)||aliases[normalized];
+ return key?cities[key]:undefined;
+}
 async function resolveBotPoint(label:string):Promise<{label:string;point:Point}|null>{
- const local=botCityPoint(label);if(local)return {label:label.trim(),point:local};
+ const local=knownBotPoint(label)||botCityPoint(label);if(local)return {label:label.trim(),point:local};
  const key=process.env.YANDEX_GEOCODER_API_KEY;if(!key)return null;
  try{const params=new URLSearchParams({apikey:key,geocode:label,format:'json',results:'1',lang:'ru_RU',bbox:'-15,15~145,76',rspn:'1'}),response=await fetch('https://geocode-maps.yandex.ru/1.x/?'+params,{signal:AbortSignal.timeout(8000)});if(!response.ok)return null;const data=await response.json(),geo=data.response?.GeoObjectCollection?.featureMember?.[0]?.GeoObject,point=pointSchema.safeParse(String(geo?.Point?.pos||'').trim().split(/\s+/).map(Number)),resolved=String(geo?.metaDataProperty?.GeocoderMetaData?.text||label).trim().slice(0,100);return point.success?{label:resolved,point:point.data}:null;}catch{return null;}
 }
-function botListingPreview(draft:BotListingDraft){return `${draft.kind==='truck'?'BO’SH MASHINA':'YANGI YUK'}\n\n${draft.origin} -> ${draft.destination}\nYuk/transport: ${draft.title}\nOg’irlik: ${draft.weight} tonna\nKuzov: ${draft.body?bodies[draft.body]:''}\nMashina soni: ${draft.vehicle_count||1}\nFrakht: ${draft.price_label||'Kelishiladi'}\nTo’lov: ${draft.payment_term||'Kelishiladi'}${draft.details?`\nIzoh: ${draft.details}`:''}`;}
+function botListingPreview(draft:BotListingDraft){return `${draft.kind==='truck'?'🚛 BO\'SH MASHINA':'📦 YANGI YUK'}\n\n${draft.origin} ➜ ${draft.destination}\n📦 ${draft.title} · ${draft.weight} t\n🚛 ${draft.vehicle_count&&draft.vehicle_count>1?draft.vehicle_count+' ta ':''}${draft.body?bodies[draft.body]:''}${draft.kind==='cargo'?' kerak':''}\n💰 ${draft.price_label||'Kelishiladi'}\n💳 ${draft.payment_term||'Kelishiladi'}${draft.details?`\n📌 ${draft.details}`:''}`;}
 async function createBotListing(sql:DB,tgId:number,draft:BotListingDraft){
  const users=await sql`SELECT * FROM users WHERE telegram_id=${tgId} AND onboarding_complete AND NOT suspended`;const user=users[0];if(!user)throw new Error('Avval /start orqali ro’yxatdan o’ting.');
- const parsed=z.object({kind:z.enum(['cargo','truck']),origin:z.string().min(2).max(100),destination:z.string().min(2).max(100),pickup:pointSchema,dropoff:pointSchema,title:z.string().min(2).max(120),weight:z.number().positive().max(100),body:z.enum(['tent','ref','bort','van','manipulator']),vehicle_count:z.number().int().min(1).max(100),price_label:z.string().max(80),payment_term:z.string().max(120),details:z.string().max(800)}).parse(draft);
+ const parsed=z.object({kind:z.enum(['cargo','truck']),origin:z.string().min(2).max(100),destination:z.string().min(2).max(100),pickup:pointSchema,dropoff:pointSchema,title:z.string().min(2).max(120),weight:z.number().positive().max(100),body:z.enum(['tent','ref','bort','van','manipulator']),vehicle_count:z.number().int().min(1).max(100).default(1),price:z.number().int().min(0).max(1_000_000_000).default(0),price_currency:z.enum(['UZS','USD','EUR','RUB','KZT']).default('UZS'),price_label:z.string().max(80).default(''),payment_term:z.string().max(120).default('Kelishiladi'),details:z.string().max(800).default(''),temp_min:z.number().min(-40).max(40).optional(),temp_max:z.number().min(-40).max(40).optional(),requirements:z.record(z.string(),z.unknown()).default({}),source_text:z.string().max(6000).default('')}).parse(draft);
  if(parsed.kind==='cargo'&&user.role==='driver'||parsed.kind==='truck'&&user.role==='shipper')throw new Error('Profil rolingiz bu turdagi e’lonni joylashga mos emas. Profilni yangilang.');
  const points=[parsed.pickup,parsed.dropoff];let route:Point[],routeKind:'road'|'approximate',distanceKm:number;try{const road=(await osrmRoutes(points))[0];route=road.route;routeKind='road';distanceKm=road.distance_km;}catch{const approximate=drawnRoute(points);route=approximate.route;routeKind='approximate';distanceKm=approximate.distance_km;}
  const id=randomUUID(),now=Date.now(),departure=new Date(now+2*3600000).toISOString(),expiry=new Date(now+50*3600000).toISOString();
- const priceMatch=parsed.price_label.replace(/\s/g,'').match(/^(\d+(?:[.,]\d+)?)\s*(?:so['’]?m|uzs)$/i),price=priceMatch?Math.min(1_000_000_000,Math.round(Number(priceMatch[1].replace(',','.')))):0;
- const description=[`Mashina soni: ${parsed.vehicle_count}`,`Frakht: ${parsed.price_label}`,`To’lov: ${parsed.payment_term}`,parsed.details].filter(Boolean).join('\n');
+ const description=[parsed.details].filter(Boolean).join('\n');
  const stops=[{label:parsed.origin,point:parsed.pickup,note:'',confirmed:true},{label:parsed.destination,point:parsed.dropoff,note:'',confirmed:true}];
- const rows=await sql`INSERT INTO listings(id,owner_id,kind,title,origin,destination,pickup,dropoff,position,stops,route_guides,cargo_lots,route,route_kind,distance_km,weight,volume,length,free_weight,free_volume,free_length,body,vehicle,payment,payment_term,price,departure,expires_at,dogruz,urgent,description,plate,loading,temp_min,temp_max,handling,private_handling,photos) VALUES(${id},${user.id},${parsed.kind},${parsed.title},${parsed.origin},${parsed.destination},${JSON.stringify(parsed.pickup)}::jsonb,${JSON.stringify(parsed.dropoff)}::jsonb,${JSON.stringify(parsed.pickup)}::jsonb,${JSON.stringify(stops)}::jsonb,'[]'::jsonb,'[]'::jsonb,${JSON.stringify(route)}::jsonb,${routeKind},${distanceKm},${parsed.weight},86,13.6,${parsed.weight},86,13.6,${parsed.body},'fura','cash',${parsed.payment_term},${price},${departure},${expiry},true,true,${description},'','rear',${parsed.body==='ref'?-20:null},${parsed.body==='ref'?5:null},'{}'::jsonb,'{}'::jsonb,'[]'::jsonb) RETURNING *`;
+ const rows=await sql`INSERT INTO listings(id,owner_id,kind,title,origin,destination,pickup,dropoff,position,stops,route_guides,cargo_lots,route,route_kind,distance_km,weight,volume,length,free_weight,free_volume,free_length,body,vehicle,payment,payment_term,price,price_currency,price_label,vehicle_count,weight_scope,requirements,source_text,departure,expires_at,dogruz,urgent,description,plate,loading,temp_min,temp_max,handling,private_handling,photos) VALUES(${id},${user.id},${parsed.kind},${parsed.title},${parsed.origin},${parsed.destination},${JSON.stringify(parsed.pickup)}::jsonb,${JSON.stringify(parsed.dropoff)}::jsonb,${JSON.stringify(parsed.pickup)}::jsonb,${JSON.stringify(stops)}::jsonb,'[]'::jsonb,'[]'::jsonb,${JSON.stringify(route)}::jsonb,${routeKind},${distanceKm},${parsed.weight},0,0,${parsed.weight},0,0,${parsed.body},'fura','cash',${parsed.payment_term},${parsed.price},${parsed.price_currency},${parsed.price_label},${parsed.vehicle_count},'total',${JSON.stringify(parsed.requirements)}::jsonb,${parsed.source_text},${departure},${expiry},true,false,${description},'','rear',${parsed.temp_min??null},${parsed.temp_max??null},'{}'::jsonb,'{}'::jsonb,'[]'::jsonb) RETURNING *`;
  await Promise.allSettled([flushDispatch(sql,telegramSend,{listing:id}),publishTelegramListing(sql,id)]);return rows[0];
+}
+async function continueBotListing(sql:DB,chatId:number,tgId:number,draft:BotListingDraft){
+ const next=!draft.pickup?'bot_origin':!draft.dropoff?'bot_destination':!draft.title?'bot_title':!draft.weight?'bot_weight':!draft.body?'bot_body':!draft.vehicle_count?'bot_vehicle_count':draft.price_label===undefined?'bot_price':!draft.payment_term?'bot_payment':'bot_confirm';
+ await setBotListingState(sql,tgId,chatId,next,draft);
+ if(next==='bot_confirm'){
+  await telegramCall('sendMessage',{chat_id:chatId,text:botListingPreview(draft),reply_markup:{inline_keyboard:[[{text:"E'lonni joylash",callback_data:'bot_publish'}],[{text:'Boshidan tahrirlash',callback_data:draft.kind==='cargo'?'create_cargo':'create_truck'},{text:'Bekor qilish',callback_data:'bot_cancel'}]]}});
+  return;
+ }
+ const prompts:Record<string,string>={bot_origin:'Qayerdan olinadi? Shaharni yozing yoki lokatsiya yuboring.',bot_destination:'Qayerga yetkaziladi? Shaharni yozing yoki lokatsiya yuboring.',bot_title:"Nima yuk? Masalan: yong'oq yoki tekstil.",bot_weight:"Og'irligi necha tonna? Masalan: 22",bot_body:'Qanday kuzov kerak?',bot_vehicle_count:'Nechta mashina kerak? Masalan: 1',bot_price:'Fraxt qancha? Masalan: 4800 USD yoki Kelishiladi.',bot_payment:"To'lov qanday? Masalan: 50% avans, qolgani tushirganda."};
+ await telegramSend(chatId,prompts[next],next==='bot_origin'||next==='bot_destination'?botLocationKeyboard:next==='bot_body'?botBodyKeyboard:removeKeyboard);
 }
 async function startBotListing(sql:DB,chatId:number,tgId:number,kind:'cargo'|'truck'){
  const users=await sql`SELECT role,onboarding_complete FROM users WHERE telegram_id=${tgId} AND NOT suspended`;if(!users[0]?.onboarding_complete){await telegramSend(chatId,'Avval /start orqali ro’yxatdan o’ting.',contactKeyboard);return;}if(kind==='cargo'&&users[0].role==='driver'||kind==='truck'&&users[0].role==='shipper'){await telegramSend(chatId,'Profil rolingiz bu e’lon turiga mos emas. Profilni Mini App yoki bot orqali o’zgartiring.',listingBotMenuMarkup());return;}
  await setBotListingState(sql,tgId,chatId,'bot_origin',{kind});await telegramSend(chatId,`1/8. ${kind==='cargo'?'Yuk qayerdan olinadi?':'Mashina qayerdan yo’lga chiqadi?'}\n\nShahar/manzilni yozing yoki Telegram lokatsiyasini yuboring.`,botLocationKeyboard);
+}
+async function startParsedBotListing(sql:DB,chatId:number,tgId:number,text:string){
+ const users=await sql`SELECT role,onboarding_complete FROM users WHERE telegram_id=${tgId} AND NOT suspended`;
+ if(!users[0]?.onboarding_complete)return false;
+ const parsed=parseListingText(text);
+ if(!parsed.origin&&!parsed.destination&&!parsed.title&&!parsed.weight)return false;
+ const kind:BotListingDraft['kind']=users[0].role==='driver'?'truck':'cargo';
+ const origin=parsed.origin?await resolveBotPoint(parsed.origin):null,destination=parsed.destination?await resolveBotPoint(parsed.destination):null;
+ const details=[parsed.customs_place?`Bojxona: ${parsed.customs_place}`:'',parsed.requirements.join(', ')].filter(Boolean).join('. ');
+ const draft:BotListingDraft={kind,origin:origin?.label,destination:destination?.label,pickup:origin?.point,dropoff:destination?.point,title:parsed.title,weight:parsed.weight,body:parsed.body,vehicle_count:parsed.vehicle_count||1,price:parsed.price||0,price_currency:parsed.currency||'UZS',price_label:parsed.price_label,payment_term:parsed.payment_term||'Kelishiladi',details,temp_min:parsed.temp_min,temp_max:parsed.temp_max,requirements:{customs_place:parsed.customs_place||'',conditions:parsed.requirements},source_text:parsed.source_text};
+ await telegramSend(chatId,"E'londan asosiy ma'lumotlar olindi. Faqat yetishmagan ma'lumot so'raladi.",removeKeyboard);
+ await continueBotListing(sql,chatId,tgId,draft);
+ return true;
+}
+async function createContactRequest(sql:DB,listingId:string,requesterId:string){
+ const rows=await sql`SELECT l.id,l.title,l.origin,l.destination,l.owner_id,u.telegram_id,u.telegram_username owner_username,r.name requester_name,r.telegram_username requester_username FROM listings l JOIN users u ON u.id=l.owner_id JOIN users r ON r.id=${requesterId} WHERE l.id=${listingId} AND l.owner_id<>${requesterId} AND l.status IN ('active','booked') AND NOT u.suspended AND NOT r.suspended`;
+ if(!rows.length)fail(404,'E\'lon faol emas yoki egasi topilmadi.');
+ const row=rows[0],requestId=randomUUID(),message=`Salom, ${row.origin} → ${row.destination} yo'nalishidagi «${row.title}» e'loni bo'yicha yozyapman.`;
+ await sql`INSERT INTO contact_requests(id,listing_id,requester_id,owner_id,message) VALUES(${requestId},${listingId},${requesterId},${row.owner_id},${message})`;
+ if(row.telegram_id){
+  const direct=telegramOwnerLink(row.requester_username,null,message),buttons=[...(direct?[{text:'Murojaatchiga yozish',url:direct}]:[]),{text:'Bot orqali javob',callback_data:`contact_reply:${requestId}`}];
+  try{await telegramCall('sendMessage',{chat_id:Number(row.telegram_id),text:`📩 Yangi murojaat\n\n${row.requester_name}\n${row.origin} ➜ ${row.destination}\n${row.title}`,reply_markup:{inline_keyboard:[buttons]}});}catch(error){await sql`UPDATE contact_requests SET status='failed',updated_at=now() WHERE id=${requestId}`;console.error('Telegram contact delivery failed',{requestId,error});}
+ }
+ const ownerMessage=`Salom, ${row.origin} → ${row.destination} yo'nalishidagi «${row.title}» e'loni bo'yicha yozyapman.`;
+ return {request_id:requestId,telegram_link:telegramOwnerLink(row.owner_username,row.telegram_id,ownerMessage)||telegramContactLink(listingId)};
 }
 async function webhook(req:IncomingMessage,sql:DB,body:any){
  if(!process.env.TELEGRAM_WEBHOOK_SECRET||req.headers['x-telegram-bot-api-secret-token']!==process.env.TELEGRAM_WEBHOOK_SECRET)fail(403,'Webhook imzosi noto‘g‘ri.');
@@ -191,8 +239,9 @@ async function webhook(req:IncomingMessage,sql:DB,body:any){
     await telegramCall('answerCallbackQuery',{callback_query_id:callback.id});
     if(callback.message.chat.type!=='private')return {ok:true};
     if(action==='create_cargo'||action==='create_truck'){await startBotListing(sql,chatId,tgId,action==='create_cargo'?'cargo':'truck');return {ok:true};}
-    if(action==='bot_cancel'){await sql`DELETE FROM telegram_states WHERE telegram_id=${tgId}`;await telegramSend(chatId,'Amal bekor qilindi.',listingBotMenuMarkup());return {ok:true};}
-    if(action.startsWith('bot_body:')){const bodyType=action.slice(9),stateRows=await sql`SELECT step,draft FROM telegram_states WHERE telegram_id=${tgId}`,state=stateRows[0];if(state?.step!=='bot_body'||!Object.hasOwn(bodies,bodyType)){await telegramSend(chatId,'Bu tanlov eskirgan. Yangi e’lonni bosh menyudan boshlang.',listingBotMenuMarkup());return {ok:true};}const draft={...(state.draft as BotListingDraft),body:bodyType as keyof typeof bodies};await setBotListingState(sql,tgId,chatId,'bot_vehicle_count',draft);await telegramSend(chatId,'5/8. Nechta mashina kerak?\n\nFaqat son yozing. Masalan: 2');return {ok:true};}
+     if(action==='bot_cancel'){await sql`DELETE FROM telegram_states WHERE telegram_id=${tgId}`;await telegramSend(chatId,'Amal bekor qilindi.',listingBotMenuMarkup());return {ok:true};}
+     if(action.startsWith('contact_reply:')){const requestId=z.uuid().safeParse(action.slice(14));if(!requestId.success){await telegramSend(chatId,'Murojaat eskirgan.');return {ok:true};}const requests=await sql`SELECT cr.id FROM contact_requests cr JOIN users u ON u.id=cr.owner_id WHERE cr.id=${requestId.data} AND u.telegram_id=${tgId} AND cr.status IN ('sent','read')`;if(!requests.length){await telegramSend(chatId,'Murojaat topilmadi yoki yopilgan.');return {ok:true};}await setBotListingState(sql,tgId,chatId,'contact_reply',{source_text:requestId.data});await telegramSend(chatId,'Javobingizni bitta xabarda yozing. Bot uni murojaatchiga yetkazadi.',removeKeyboard);return {ok:true};}
+    if(action.startsWith('bot_body:')){const bodyType=action.slice(9),stateRows=await sql`SELECT step,draft FROM telegram_states WHERE telegram_id=${tgId}`,state=stateRows[0];if(state?.step!=='bot_body'||!Object.hasOwn(bodies,bodyType)){await telegramSend(chatId,"Bu tanlov eskirgan. Yangi e'lonni bosh menyudan boshlang.",listingBotMenuMarkup());return {ok:true};}const draft={...(state.draft as BotListingDraft),body:bodyType as keyof typeof bodies};await continueBotListing(sql,chatId,tgId,draft);return {ok:true};}
     if(action==='bot_publish'){const stateRows=await sql`SELECT step,draft FROM telegram_states WHERE telegram_id=${tgId}`,state=stateRows[0];if(state?.step!=='bot_confirm'){await telegramSend(chatId,'Tasdiqlash eskirgan. Yangi e’lonni bosh menyudan boshlang.',listingBotMenuMarkup());return {ok:true};}try{const row=await createBotListing(sql,tgId,state.draft as BotListingDraft);await sql`DELETE FROM telegram_states WHERE telegram_id=${tgId}`;await telegramSend(chatId,`E’lon muvaffaqiyatli joylandi.\n\n${row.origin} -> ${row.destination}`,listingBotMenuMarkup());}catch(error){await telegramSend(chatId,error instanceof Error?error.message:'E’lonni joylab bo’lmadi. Qayta urinib ko’ring.');}return {ok:true};}
    if(action.startsWith('role_')){const role=action.slice(5);if(!['driver','shipper','dispatcher'].includes(role)){await telegramSend(chatId,'Rol noto‘g‘ri tanlandi. /start orqali qayta urinib ko‘ring.');return {ok:true};}const states=await sql`SELECT step FROM telegram_states WHERE telegram_id=${tgId}`;if(states[0]?.step!=='need_role'){await telegramSend(chatId,'Bu rol tanlovi eskirgan. /start orqali profilingizni tekshiring.');return {ok:true};}const rows=await sql`UPDATE users SET role=${role},onboarding_complete=true WHERE telegram_id=${tgId} AND phone_verified_at IS NOT NULL RETURNING *`;if(!rows.length){await telegramSend(chatId,'Avval telefon raqamingizni tasdiqlang.',contactKeyboard);return {ok:true};}await sql`DELETE FROM telegram_states WHERE telegram_id=${tgId}`;await sendBotMenu(chatId,rows[0].name);return {ok:true};}
     if(action==='profile'){const users=await sql`SELECT * FROM users WHERE telegram_id=${tgId} AND NOT suspended`,profile=users[0];if(!profile){await telegramSend(chatId,'Avval /start orqali ro’yxatdan o’ting.',contactKeyboard);return {ok:true};}await telegramSend(chatId,`${profile.name}\n${profile.phone}\nRol: ${profile.role}\n${profile.verified?'Tasdiqlangan profil':'Administrator tasdig’i kutilmoqda'}`,{inline_keyboard:[[{text:'Haydovchi',callback_data:'profile_role_driver'},{text:'Yuk egasi',callback_data:'profile_role_shipper'}],[{text:'Dispetcher (ikkalasi)',callback_data:'profile_role_dispatcher'}],[{text:'Bosh menyu',callback_data:'help'}]]});return {ok:true};}
@@ -230,7 +279,8 @@ async function webhook(req:IncomingMessage,sql:DB,body:any){
     await promptOwnContact(sql,chatId,tgId,'verify_contact','Web ro‘yxatdan o‘tishni tasdiqlash uchun faqat pastdagi «Telefon raqamimni yuborish» tugmasini bosing. Boshqa shaxs kontakti va qo‘lda yuborilgan raqam qabul qilinmaydi.',String(rows[0].id));
     return {ok:true};
    }
-    const users=await sql`SELECT * FROM users WHERE telegram_id=${tgId} AND NOT suspended`;if(users[0]?.onboarding_complete){await sendBotMenu(chatId,users[0].name);return {ok:true};}if(users[0]?.phone_verified_at){await sql`INSERT INTO telegram_states(telegram_id,chat_id,step) VALUES(${tgId},${chatId},'need_role') ON CONFLICT(telegram_id) DO UPDATE SET chat_id=EXCLUDED.chat_id,step='need_role',challenge_id=NULL,updated_at=now()`;await telegramSend(chatId,'Telefoningiz tasdiqlangan. Ro‘yxatdan o‘tishni yakunlash uchun rolingizni tanlang.',roleKeyboard);return {ok:true};}
+     if(start.startsWith('contact_')){const listingId=z.uuid().safeParse(start.slice(8));if(!listingId.success){await telegramSend(chatId,'E\'lon havolasi noto\'g\'ri.');return {ok:true};}const requesters=await sql`SELECT id,onboarding_complete FROM users WHERE telegram_id=${tgId} AND NOT suspended`;if(!requesters[0]?.onboarding_complete){await promptOwnContact(sql,chatId,tgId,'need_phone','E\'lon egasiga yozish uchun avval telefoningizni tasdiqlang.');return {ok:true};}const result=await createContactRequest(sql,listingId.data,String(requesters[0].id));await telegramSend(chatId,'Murojaatingiz e\'lon egasiga yetkazildi.',{inline_keyboard:[...(result.telegram_link?[[{text:'Egasi bilan chatni ochish',url:result.telegram_link}]]:[]),[{text:'Bosh menyu',callback_data:'help'}]]});return {ok:true};}
+     const users=await sql`SELECT * FROM users WHERE telegram_id=${tgId} AND NOT suspended`;if(users[0]?.onboarding_complete){await sendBotMenu(chatId,users[0].name);return {ok:true};}if(users[0]?.phone_verified_at){await sql`INSERT INTO telegram_states(telegram_id,chat_id,step) VALUES(${tgId},${chatId},'need_role') ON CONFLICT(telegram_id) DO UPDATE SET chat_id=EXCLUDED.chat_id,step='need_role',challenge_id=NULL,updated_at=now()`;await telegramSend(chatId,"Telefoningiz tasdiqlangan. Ro'yxatdan o'tishni yakunlash uchun rolingizni tanlang.",roleKeyboard);return {ok:true};}
    await promptOwnContact(sql,chatId,tgId,'need_phone','E-Logistika ro‘yxatdan o‘tishi 2 qadamdan iborat.\n\n1️⃣ Pastdagi tugma orqali aynan o‘zingizning telefon raqamingizni yuboring.\n2️⃣ Ism va familiyangizni yozing.\n\nBoshqa shaxs kontakti qabul qilinmaydi.');return {ok:true};
   }
   const stateRows=await sql`SELECT * FROM telegram_states WHERE telegram_id=${tgId}`;const state=stateRows[0];
@@ -240,21 +290,23 @@ async function webhook(req:IncomingMessage,sql:DB,body:any){
     const draft={...((state.draft||{}) as BotListingDraft)},step=String(state.step);
     if(step==='bot_origin'||step==='bot_destination'){
      let selected:{label:string;point:Point}|null=null;
-     if(m.location){const point=pointSchema.safeParse([Number(m.location.longitude),Number(m.location.latitude)]);if(point.success)selected={label:`${point.data[1].toFixed(5)}, ${point.data[0].toFixed(5)}`,point:point.data};}
+     if(m.location){const point=pointSchema.safeParse([Number(m.location.longitude),Number(m.location.latitude)]);if(point.success)selected={label:mapLocationLabel(point.data),point:point.data};}
      else if(text&&!text.startsWith('/'))selected=await resolveBotPoint(text);
      if(!selected){await telegramSend(chatId,'Manzil topilmadi. Shahar nomini aniqroq yozing yoki Telegram orqali lokatsiya yuboring.',botLocationKeyboard);return {ok:true};}
-     if(step==='bot_origin'){draft.origin=selected.label;draft.pickup=selected.point;await setBotListingState(sql,tgId,chatId,'bot_destination',draft);await telegramSend(chatId,'2/8. Qayerga boradi?\n\nShahar/manzilni yozing yoki Telegram lokatsiyasini yuboring.',botLocationKeyboard);}
-     else{draft.destination=selected.label;draft.dropoff=selected.point;await setBotListingState(sql,tgId,chatId,'bot_title',draft);await telegramSend(chatId,`3/8. ${draft.kind==='cargo'?'Nima yuk?':'Mashina yoki transport nomi nima?'}\n\nMasalan: quruq meva, tekstil, Isuzu yoki MAN`,removeKeyboard);}return {ok:true};
+     if(step==='bot_origin'){draft.origin=selected.label;draft.pickup=selected.point;}
+     else{draft.destination=selected.label;draft.dropoff=selected.point;}
+     await continueBotListing(sql,chatId,tgId,draft);return {ok:true};
     }
-    if(step==='bot_title'){if(!text||text.startsWith('/')||text.length<2||text.length>120){await telegramSend(chatId,'Nom 2-120 ta belgidan iborat bo’lsin. Masalan: quruq meva');return {ok:true};}draft.title=text;await setBotListingState(sql,tgId,chatId,'bot_weight',draft);await telegramSend(chatId,`4/8. ${draft.kind==='cargo'?'Yuk og’irligi':'Bo’sh sig’im'} necha tonna?\n\nMasalan: 22 yoki 7.5`);return {ok:true};}
-    if(step==='bot_weight'){const weight=Number(text.replace(',','.').match(/\d+(?:\.\d+)?/)?.[0]);if(!Number.isFinite(weight)||weight<=0||weight>100){await telegramSend(chatId,'Og’irlikni 0 dan katta va 100 tonnagacha son bilan yozing. Masalan: 22');return {ok:true};}draft.weight=weight;await setBotListingState(sql,tgId,chatId,'bot_body',draft);await telegramSend(chatId,'5/8. Qanday kuzov kerak?',botBodyKeyboard);return {ok:true};}
-    if(step==='bot_vehicle_count'){const count=Number(text);if(!Number.isInteger(count)||count<1||count>100){await telegramSend(chatId,'Mashina sonini 1 dan 100 gacha butun son bilan yozing. Masalan: 2');return {ok:true};}draft.vehicle_count=count;await setBotListingState(sql,tgId,chatId,'bot_price',draft);await telegramSend(chatId,'6/8. Frakht qancha?\n\nValyutasi bilan yozing: 4000 USD, 13 mln so’m yoki Kelishiladi');return {ok:true};}
-    if(step==='bot_price'){if(!text||text.startsWith('/')||text.length>80){await telegramSend(chatId,'Frakhtni qisqa yozing. Masalan: 4000 USD yoki Kelishiladi');return {ok:true};}draft.price_label=text;await setBotListingState(sql,tgId,chatId,'bot_payment',draft);await telegramSend(chatId,'7/8. To’lov va avans qanday?\n\nMasalan: 50% avans, qolgani tushirganda; naqd; o’tkazma');return {ok:true};}
-    if(step==='bot_payment'){if(!text||text.startsWith('/')||text.length>120){await telegramSend(chatId,'To’lov shartini 120 belgigacha yozing.');return {ok:true};}draft.payment_term=text;await setBotListingState(sql,tgId,chatId,'bot_details',draft);await telegramSend(chatId,'8/8. Qo’shimcha shartlar bormi?\n\nMasalan: TIR/dozvol, harorat, avans, bojxona joyi. Bo’lmasa “yo’q” deb yozing.');return {ok:true};}
+    if(step==='bot_title'){if(!text||text.startsWith('/')||text.length<2||text.length>120){await telegramSend(chatId,"Nom 2-120 ta belgidan iborat bo'lsin. Masalan: quruq meva");return {ok:true};}draft.title=text;await continueBotListing(sql,chatId,tgId,draft);return {ok:true};}
+    if(step==='bot_weight'){const weight=Number(text.replace(',','.').match(/\d+(?:\.\d+)?/)?.[0]);if(!Number.isFinite(weight)||weight<=0||weight>100){await telegramSend(chatId,"Og'irlikni 0 dan katta va 100 tonnagacha son bilan yozing. Masalan: 22");return {ok:true};}draft.weight=weight;await continueBotListing(sql,chatId,tgId,draft);return {ok:true};}
+    if(step==='bot_vehicle_count'){const count=Number(text);if(!Number.isInteger(count)||count<1||count>100){await telegramSend(chatId,'Mashina sonini 1 dan 100 gacha butun son bilan yozing. Masalan: 2');return {ok:true};}draft.vehicle_count=count;await continueBotListing(sql,chatId,tgId,draft);return {ok:true};}
+    if(step==='bot_price'){if(!text||text.startsWith('/')||text.length>80){await telegramSend(chatId,'Fraxtni qisqa yozing. Masalan: 4000 USD yoki Kelishiladi');return {ok:true};}const parsedPrice=parseListingText(`Fraxt: ${text}`);draft.price=parsedPrice.price||0;draft.price_currency=parsedPrice.currency||'UZS';draft.price_label=/kelishiladi|договор/iu.test(text)?'Kelishiladi':parsedPrice.price_label||text;await continueBotListing(sql,chatId,tgId,draft);return {ok:true};}
+    if(step==='bot_payment'){if(!text||text.startsWith('/')||text.length>120){await telegramSend(chatId,"To'lov shartini 120 belgigacha yozing.");return {ok:true};}draft.payment_term=text;await continueBotListing(sql,chatId,tgId,draft);return {ok:true};}
     if(step==='bot_details'){if(!text||text.startsWith('/')||text.length>800){await telegramSend(chatId,'Izohni 800 belgigacha yozing yoki “yo’q” deb yuboring.');return {ok:true};}draft.details=/^(yo['’]?q|-|нет)$/i.test(text)?'':text;await setBotListingState(sql,tgId,chatId,'bot_confirm',draft);await telegramCall('sendMessage',{chat_id:chatId,text:botListingPreview(draft),reply_markup:{inline_keyboard:[[{text:'E’lonni joylash',callback_data:'bot_publish'}],[{text:'Bekor qilish',callback_data:'bot_cancel'}]]}});return {ok:true};}
     if(step==='bot_confirm'){await telegramSend(chatId,'E’lon tayyor. Pastdagi “E’lonni joylash” tugmasini bosing yoki /cancel yuboring.');return {ok:true};}
    }
-  if(m.contact){
+   if(state?.step==='contact_reply'&&text&&!text.startsWith('/')){const requestId=z.uuid().safeParse((state.draft as BotListingDraft|undefined)?.source_text);if(!requestId.success){await sql`DELETE FROM telegram_states WHERE telegram_id=${tgId}`;await telegramSend(chatId,'Murojaat holati eskirgan.');return {ok:true};}const requests=await sql`SELECT cr.id,r.telegram_id,l.origin,l.destination FROM contact_requests cr JOIN users o ON o.id=cr.owner_id JOIN users r ON r.id=cr.requester_id JOIN listings l ON l.id=cr.listing_id WHERE cr.id=${requestId.data} AND o.telegram_id=${tgId}`;if(!requests[0]?.telegram_id){await telegramSend(chatId,'Murojaatchining Telegram hisobi topilmadi.');return {ok:true};}await telegramSend(Number(requests[0].telegram_id),`📩 E'lon egasidan javob\n${requests[0].origin} ➜ ${requests[0].destination}\n\n${text.slice(0,1000)}`);await sql`UPDATE contact_requests SET status='replied',updated_at=now() WHERE id=${requestId.data}`;await sql`DELETE FROM telegram_states WHERE telegram_id=${tgId}`;await telegramSend(chatId,'Javob yetkazildi.',listingBotMenuMarkup());return {ok:true};}
+   if(m.contact){
    if(!body.message||!state||!['need_phone','verify_contact'].includes(String(state.step))){await telegramSend(chatId,'Kontakt faqat ro‘yxatdan o‘tish jarayonida qabul qilinadi. Saytdagi «Telegram botni ochish» tugmasidan qayta boshlang.',removeKeyboard);return {ok:true};}
    const checked=verifyOwnSharedContact(m,Number(state.contact_prompt_message_id));
     if(checked.ok===false){
@@ -294,7 +346,8 @@ async function webhook(req:IncomingMessage,sql:DB,body:any){
    return {ok:true};
   }
   if(['/app','/profile','/listings','/help'].includes(text)||['🚀 Ilovani ochish','👤 Profilim','📦 E’lonlarim','❓ Yordam'].includes(text)){const action=text.includes('profile')||text.includes('Profil')?'profile':text.includes('listing')||text.includes('E’lon')?'listings':text.includes('help')||text.includes('Yordam')?'help':'app';await sendBotAction(sql,chatId,tgId,action);return {ok:true};}
-  await telegramSend(chatId,'Buyruq tushunilmadi. Bosh menyudan foydalaning yoki /help yuboring.',botMenuMarkup());return {ok:true};
+   if(text&&!text.startsWith('/')&&await startParsedBotListing(sql,chatId,tgId,text))return {ok:true};
+   await telegramSend(chatId,'E\'lon matnini yuboring yoki bosh menyudan foydalaning. Masalan: Namangan → Boku, yong\'oq, 22 tonna, 1 ta tent, 4800 USD.',listingBotMenuMarkup());return {ok:true};
  }catch(e){await sql`DELETE FROM telegram_updates WHERE update_id=${updateId}`;throw e;}
 }
 
@@ -412,6 +465,20 @@ export async function handler(req:IncomingMessage & {body?:unknown},res:ServerRe
    return reply({ok:true});
   }
   if(action==='telegram-webhook'&&method==='POST')return reply(await webhook(req,sql,await readBody(req)));
+  if(action==='tracking-update'&&method==='POST'){
+   if(!req.headers['content-type']?.startsWith('application/json'))fail(415,'JSON talab qilinadi.');
+   const b=z.object({token:z.string().min(32).max(256),point:pointSchema,recorded_at:z.iso.datetime({offset:true}).optional(),speed:z.number().min(0).max(100).optional(),heading:z.number().min(0).max(360).optional(),accuracy:z.number().min(0).max(500).optional()}).parse(await readBody(req));
+   const recorded=b.recorded_at||new Date().toISOString();
+   const sessions=await sql`UPDATE driver_tracking_sessions s SET last_point=${JSON.stringify(b.point)}::jsonb,last_at=${recorded},last_speed=${b.speed??null},last_heading=${b.heading??null}
+    FROM listings l WHERE s.token_hash=${digest(b.token)} AND s.status='active' AND l.id=s.truck_listing_id AND l.status='active' AND l.expires_at>now()
+    RETURNING s.id,s.truck_listing_id`;
+   if(!sessions.length)fail(401,'Kuzatuv seansi tugagan yoki noto\'g\'ri.');
+   await sql.transaction([
+    sql`INSERT INTO driver_location_points(session_id,recorded_at,point,speed,heading,accuracy) VALUES(${sessions[0].id},${recorded},${JSON.stringify(b.point)}::jsonb,${b.speed??null},${b.heading??null},${b.accuracy??null}) ON CONFLICT DO NOTHING`,
+    sql`UPDATE listings SET position=${JSON.stringify(b.point)}::jsonb,gps_at=${recorded} WHERE id=${sessions[0].truck_listing_id}`
+   ]);
+   return reply({ok:true});
+  }
   if(method!=='GET'){
    const origin=req.headers.origin;const expected=process.env.APP_URL??fail(503,'APP_URL sozlanmagan.');
    if(origin!==new URL(expected).origin)fail(403,'So‘rov manbasi ruxsat etilmagan.');
@@ -676,6 +743,48 @@ export async function handler(req:IncomingMessage & {body?:unknown},res:ServerRe
     }
    }
   const user=await actor(req,sql);
+  if(action==='tracking-session'&&method==='POST'){
+   const b=z.object({listing_id:z.uuid(),visibility:z.enum(['market','trip']).default('market'),booking_id:z.uuid().optional()}).parse(await readBody(req));
+   const owned=await sql`SELECT id FROM listings WHERE id=${b.listing_id} AND owner_id=${user.id} AND kind='truck' AND status='active' AND expires_at>now()`;
+   if(!owned.length)fail(404,'Faol transport e\'loni topilmadi.');
+   if(b.visibility==='trip'){
+    const allowed=await sql`SELECT id FROM bookings WHERE id=${b.booking_id||null} AND truck_id=${b.listing_id} AND status IN('accepted','loaded')`;
+    if(!allowed.length)fail(400,'Aniq kuzatuv faqat tasdiqlangan reysda yoqiladi.');
+   }
+   const token=randomBytes(32).toString('base64url'),sessionId=randomUUID();
+   await sql.transaction([
+    sql`UPDATE driver_tracking_sessions SET status='stopped',ended_at=now() WHERE user_id=${user.id} AND truck_listing_id=${b.listing_id} AND status='active'`,
+    sql`INSERT INTO driver_tracking_sessions(id,user_id,truck_listing_id,booking_id,token_hash,visibility) VALUES(${sessionId},${user.id},${b.listing_id},${b.booking_id||null},${digest(token)},${b.visibility})`,
+    sql`UPDATE users SET tracking_trip=${b.listing_id} WHERE id=${user.id}`
+   ]);
+   return reply({token,listing_id:b.listing_id,upload_url:`${String(process.env.APP_URL).replace(/\/$/,'')}/api?action=tracking-update`,visibility:b.visibility},201);
+  }
+  if(action==='tracking-session'&&method==='DELETE'){
+   const b=z.object({listing_id:z.uuid()}).parse(await readBody(req));
+   await sql.transaction([
+    sql`UPDATE driver_tracking_sessions SET status='stopped',ended_at=now() WHERE user_id=${user.id} AND truck_listing_id=${b.listing_id} AND status='active'`,
+    sql`UPDATE users SET tracking_trip=NULL WHERE id=${user.id} AND tracking_trip=${b.listing_id}`
+   ]);
+   return reply({ok:true});
+  }
+  if(action==='driver-map'&&method==='GET'){
+   const rows=await sql`SELECT l.*,u.name owner_name,u.role owner_role,u.verified,
+    jsonb_build_array(round((s.last_point->>0)::numeric,2),round((s.last_point->>1)::numeric,2)) position,s.last_at gps_at,s.last_heading heading
+    FROM driver_tracking_sessions s JOIN listings l ON l.id=s.truck_listing_id JOIN users u ON u.id=s.user_id
+    WHERE s.status='active' AND s.visibility='market' AND s.last_at>now()-interval '10 minutes' AND l.status='active' AND l.expires_at>now() AND NOT u.suspended
+    ORDER BY s.last_at DESC LIMIT 500`;
+   return reply({items:rows.map(listing)});
+  }
+  if(action==='trip-track'&&method==='GET'){
+   const id=uid(url.searchParams.get('id'));
+   const sessions=await sql`SELECT s.id,s.last_point position,s.last_at gps_at,s.last_speed speed,s.last_heading heading
+    FROM driver_tracking_sessions s JOIN listings t ON t.id=s.truck_listing_id
+     WHERE s.truck_listing_id=${id} AND s.status='active' AND (t.owner_id=${user.id} OR EXISTS(
+     SELECT 1 FROM bookings b JOIN listings c ON c.id=b.cargo_id WHERE b.truck_id=t.id AND b.status IN('accepted','loaded') AND c.owner_id=${user.id}))`;
+   if(!sessions.length)return reply({location:null,route:[]});
+   const points=await sql`SELECT point,recorded_at,speed,heading FROM driver_location_points WHERE session_id=${sessions[0].id} AND recorded_at>now()-interval '24 hours' ORDER BY recorded_at ASC LIMIT 5000`;
+   return reply({location:sessions[0],route:points});
+  }
   if(['assets','questions','trip-records','vehicle-calendar'].includes(action)){
    if(method!=='GET')await limit(sql,'workflow:'+user.id,30,60);
    const result=await workflowRequest(sql,action,method,url,user,max=>readBody(req,max),fail);
@@ -740,29 +849,26 @@ export async function handler(req:IncomingMessage & {body?:unknown},res:ServerRe
    const when=new Date(b.departure).getTime();if(when<Date.now()-3600000||when>Date.now()+30*86400000)fail(400,'Jo‘nash vaqti hozirdan keyingi 30 kun ichida bo‘lsin.');
     if(handling.pickup_until&&Date.parse(handling.pickup_until)<when)fail(400,'Ortish oynasining oxiri jo‘nash vaqtidan oldin bo‘lmasin.');
     if(handling.drop_from&&Date.parse(handling.drop_from)<when)fail(400,'Tushirish vaqti jo‘nash vaqtidan oldin bo‘lmasin.');
-    if(!b.route_geometry)fail(400,'Avtomobil marshrutini hisoblang va qayta yuboring.');
-    const r=(()=>{try{return roadRoute(b.route_geometry,listingRoutePoints(b));}catch(error){return fail(400,error instanceof Error?error.message:'Marshrut noto‘g‘ri.');}})();
+     const r=b.route_geometry?(()=>{try{return roadRoute(b.route_geometry,listingRoutePoints(b));}catch(error){return fail(400,error instanceof Error?error.message:"Marshrut noto'g'ri.");}})():drawnRoute(listingRoutePoints(b));
     const {route_token}=z.object({route_token:z.string().max(2000).optional()}).parse(payload);
-    if(!route_token)fail(400,'Marshrutni qayta hisoblang.');
-    r.distance_km=verifyRoad(route_token!,r.route,listingRoutePoints(b),user.id);
+    if(route_token&&b.route_geometry)r.distance_km=verifyRoad(route_token,r.route,listingRoutePoints(b),user.id);
     const photos=z.object({photos:z.array(photoSchema).max(3).default([])}).parse(payload).photos;
     const expiry=new Date(when+48*3600000).toISOString();
     if(action==='listing-replace'){
      const revision=z.object({revision:z.number().int().min(0)}).parse(payload).revision;
-     const rows=await sql`SELECT replace_logistics_listing(${b.id},${user.id},${revision},${JSON.stringify({...b,route:r.route,route_kind:'road',distance_km:r.distance_km,handling,private_handling,photos})}::jsonb) item`;
+     const rows=await sql`SELECT replace_logistics_listing(${b.id},${user.id},${revision},${JSON.stringify({...b,route:r.route,route_kind:r.route_kind,distance_km:r.distance_km,handling,private_handling,photos})}::jsonb) item`;
+     await sql`UPDATE listings SET price_currency=${b.price_currency},price_label=${b.price_label},vehicle_count=${b.vehicle_count},weight_scope=${b.weight_scope},requirements=${JSON.stringify(b.requirements)}::jsonb,source_text=${b.source_text} WHERE id=${b.id} AND owner_id=${user.id}`;
      await refreshTelegramListingPosts(sql,b.id);return reply({item:ownListing(rows[0].item as Record<string,unknown>)});
     }
-   const rows=await sql`INSERT INTO listings(id,owner_id,kind,title,origin,destination,pickup,dropoff,position,stops,route_guides,cargo_lots,route,route_kind,distance_km,weight,volume,length,free_weight,free_volume,free_length,body,vehicle,payment,payment_term,price,departure,expires_at,dogruz,urgent,description,plate,loading,temp_min,temp_max,handling,private_handling,photos) VALUES(${b.id},${user.id},${b.kind},${b.title},${b.origin},${b.destination},${JSON.stringify(b.pickup)}::jsonb,${JSON.stringify(b.dropoff)}::jsonb,${JSON.stringify(b.pickup)}::jsonb,${JSON.stringify(b.stops||[{label:b.origin,point:b.pickup,note:''},{label:b.destination,point:b.dropoff,note:''}])}::jsonb,${JSON.stringify(b.route_guides||[])}::jsonb,${JSON.stringify(b.kind==='cargo'?listingLots(b):[])}::jsonb,${JSON.stringify(r.route)}::jsonb,${r.route_kind},${r.distance_km},${b.weight},${b.volume},${b.length},${b.weight},${b.volume},${b.length},${b.body},${b.vehicle},${b.payment},${b.payment_term},${b.price},${b.departure},${expiry},${b.dogruz},${b.urgent},${b.description},${b.plate},${b.loading},${b.temp_min},${b.temp_max},${JSON.stringify(handling)}::jsonb,${JSON.stringify(private_handling)}::jsonb,${JSON.stringify(photos)}::jsonb) ON CONFLICT(id) DO NOTHING RETURNING *`;
+   const rows=await sql`INSERT INTO listings(id,owner_id,kind,title,origin,destination,pickup,dropoff,position,stops,route_guides,cargo_lots,route,route_kind,distance_km,weight,volume,length,free_weight,free_volume,free_length,body,vehicle,payment,payment_term,price,price_currency,price_label,vehicle_count,weight_scope,requirements,source_text,departure,expires_at,dogruz,urgent,description,plate,loading,temp_min,temp_max,handling,private_handling,photos) VALUES(${b.id},${user.id},${b.kind},${b.title},${b.origin},${b.destination},${JSON.stringify(b.pickup)}::jsonb,${JSON.stringify(b.dropoff)}::jsonb,${JSON.stringify(b.pickup)}::jsonb,${JSON.stringify(b.stops||[{label:b.origin,point:b.pickup,note:''},{label:b.destination,point:b.dropoff,note:''}])}::jsonb,${JSON.stringify(b.route_guides||[])}::jsonb,${JSON.stringify(b.kind==='cargo'?listingLots(b):[])}::jsonb,${JSON.stringify(r.route)}::jsonb,${r.route_kind},${r.distance_km},${b.weight},${b.volume},${b.length},${b.weight},${b.volume},${b.length},${b.body},${b.vehicle},${b.payment},${b.payment_term},${b.price},${b.price_currency},${b.price_label},${b.vehicle_count},${b.weight_scope},${JSON.stringify(b.requirements)}::jsonb,${b.source_text},${b.departure},${expiry},${b.dogruz},${b.urgent},${b.description},${b.plate},${b.loading},${b.temp_min},${b.temp_max},${JSON.stringify(handling)}::jsonb,${JSON.stringify(private_handling)}::jsonb,${JSON.stringify(photos)}::jsonb) ON CONFLICT(id) DO NOTHING RETURNING *`;
     if(!rows.length)fail(409,'E’lon allaqachon yozilgan. Ro‘yxatni yangilang.');
     await Promise.allSettled([flushDispatch(sql,telegramSend,{listing:b.id}),publishTelegramListing(sql,b.id)]);
     return reply({item:ownListing(rows[0])},201);
   }
    if(action==='close'&&method==='POST'){const b=z.object({id:z.uuid()}).parse(await readBody(req));await sql`SELECT close_listing(${b.id},${user.id})`;await closeTelegramListingPosts(sql,b.id);return reply({ok:true});}
-   if(action==='telegram-contact'&&method==='GET'){
-    await limit(sql,'telegram-contact:'+user.id,80,3600);const id=uid(url.searchParams.get('id'));
-    const rows=await sql`SELECT u.telegram_id,u.telegram_username FROM listings l JOIN users u ON u.id=l.owner_id WHERE l.id=${id} AND NOT u.suspended`;
-    if(!rows.length)fail(404,'E’lon egasi topilmadi.');const link=telegramOwnerLink(rows[0].telegram_username,rows[0].telegram_id);
-    if(!link)fail(409,'E’lon egasining Telegram profili ulanmagan.');return reply({telegram_link:link});
+   if(action==='telegram-contact'&&method==='POST'){
+    await limit(sql,'telegram-contact:'+user.id,20,3600);const body=z.object({id:z.uuid()}).parse(await readBody(req));
+    return reply(await createContactRequest(sql,body.id,user.id),201);
    }
   if(action==='contact'&&method==='GET'){
    await limit(sql,'contact:'+user.id,40,3600);

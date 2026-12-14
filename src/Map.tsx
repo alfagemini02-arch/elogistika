@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { LocateFixed, Minus, Plus, Layers, MapPin, Truck, Package, X, Bookmark, ArrowUpRight, Weight, CalendarDays, Maximize2, ShieldCheck } from 'lucide-react';
-import { bodies, money, prettyDate, type Listing, type Point } from './domain';
+import { bodies, prettyDate, type Listing, type Point } from './domain';
+import { listingPriceLabel } from './listingText';
 
 import { loadYandexMaps, routeBounds, type YandexApi, type YEntity, type YMapInstance } from './yandex';
 import { buildRoadRoute, roadWaypoints } from './yandexRoute';
@@ -15,9 +16,11 @@ const DETAIL_ZOOM=10,MAX_ZOOM=18;
 const validPoint=(point:unknown):point is Point=>Array.isArray(point)&&point.length===2&&point.every(Number.isFinite);
 const markerPosition=(item:Listing)=>item.kind==='truck'&&validPoint(item.position)?item.position:item.pickup;
 
-function markerCaption(item:Listing){return `${item.kind==='truck'?'Mashina':'Yuk'}: ${item.origin} → ${item.destination}. ${item.title}. ${item.kind==='truck'?item.free_weight:item.weight} t. ${item.price?money(item.price)+' so‘m':'Narx kelishiladi'}`;}
+function markerCaption(item:Listing){return `${item.kind==='truck'?'Mashina':'Yuk'}: ${item.origin} → ${item.destination}. ${item.title}. ${item.kind==='truck'?item.free_weight:item.weight} t. ${listingPriceLabel(item)}`;}
 function paintMarker(button:HTMLButtonElement,item:Listing){
  button.title=markerCaption(item);button.setAttribute('aria-label',button.title);button.replaceChildren();
+ button.classList.toggle('live-truck',item.kind==='truck'&&Boolean(item.gps_at));
+ button.style.setProperty('--truck-heading',`${Number(item.heading||0)}deg`);
  const head=document.createElement('span');head.className='map-pin-head';
  const icon=document.createElementNS('http://www.w3.org/2000/svg','svg');
  for(const [key,value] of Object.entries({viewBox:'0 0 24 24',fill:'none',stroke:'currentColor','stroke-width':'1.8','aria-hidden':'true'}))icon.setAttribute(key,value);
@@ -173,7 +176,7 @@ export default function LogisticsMap({items,selected,onSelect,dark,feedKey='',ow
     if(previous.position[0]!==position[0]||previous.position[1]!==position[1]){previous.entity.update?.({coordinates:position});previous.position=position;}
     previous.item=item;continue;
    }
-   const button=document.createElement('button');button.type='button';button.className=`map-listing-pin ${item.kind}${active?' active':''}`;
+   const button=document.createElement('button');button.type='button';button.className=`map-listing-pin ${item.kind}${item.gps_at?' live-truck':''}${active?' active':''}`;
    button.setAttribute('aria-pressed',String(active));
    paintMarker(button,item);
    button.addEventListener('click',event=>{event.stopPropagation();const entry=markers.current.get(item.id);if(entry)latest.current.onSelect(entry.item);});
@@ -240,10 +243,10 @@ export default function LogisticsMap({items,selected,onSelect,dark,feedKey='',ow
    <div className="map-card-specs"><span><Weight size={15}/>{selected.kind==='truck'?selected.free_weight:selected.weight} t {selected.kind==='truck'?'bo‘sh':''}</span><span>{bodies[selected.body]}</span><span><CalendarDays size={15}/>{prettyDate(selected.departure)}</span></div>
    {selected.verified&&<p className="map-card-verified"><ShieldCheck size={14}/> Profil tekshirilgan</p>}
    {detailError?<div className="map-card-error" role="status">{detailError}<button className="text-button" onClick={onRetryDetails}>Qayta urinish</button></div>:!selected.route.length&&<p className="map-card-loading" role="status">Yo‘nalish yuklanmoqda…</p>}
-   <div className="map-card-price"><div><small>Taklif narxi</small><strong>{selected.price?money(selected.price):'Kelishiladi'}{selected.price>0&&<span> so‘m</span>}</strong></div>{onSave&&<button className="icon-button" aria-pressed={saved} aria-label={saved?'E’lonni saqlanganlardan olish':'E’lonni saqlash'} onClick={onSave}><Bookmark size={20} fill={saved?'currentColor':'none'}/></button>}</div>
+   <div className="map-card-price"><div><small>Taklif narxi</small><strong>{listingPriceLabel(selected)}</strong></div>{onSave&&<button className="icon-button" aria-pressed={saved} aria-label={saved?'E’lonni saqlanganlardan olish':'E’lonni saqlash'} onClick={onSave}><Bookmark size={20} fill={saved?'currentColor':'none'}/></button>}</div>
    <button className="primary full" onClick={onOpenDetails}>{selected.owner_id===ownerId?'E’lon tafsilotlari':'Ko‘rish va bog‘lanish'}<ArrowUpRight size={17}/></button>
   </section>}
-  {clusterItems.length>0&&<section className="map-listing-card map-cluster-card" aria-label="Bir joydagi e’lonlar"><div className="map-card-top"><strong>Bu joyda {clusterItems.length} ta e’lon</strong><button className="icon-button" aria-label="Guruhni yopish" onClick={()=>setClusterIds([])}><X size={18}/></button></div><div className="map-cluster-list">{clusterItems.map(item=><button type="button" key={item.id} onClick={()=>{setClusterIds([]);onSelect(item);}}><span className={`listing-symbol ${item.kind}`}>{item.kind==='cargo'?<Package size={21}/>:<Truck size={21}/>}</span><span><strong>{item.origin} → {item.destination}</strong><small>{item.title} · {item.kind==='truck'?item.free_weight:item.weight} t</small><b>{item.price?money(item.price)+' so‘m':'Kelishiladi'}</b></span><ArrowUpRight size={16}/></button>)}</div></section>}
+  {clusterItems.length>0&&<section className="map-listing-card map-cluster-card" aria-label="Bir joydagi e’lonlar"><div className="map-card-top"><strong>Bu joyda {clusterItems.length} ta e’lon</strong><button className="icon-button" aria-label="Guruhni yopish" onClick={()=>setClusterIds([])}><X size={18}/></button></div><div className="map-cluster-list">{clusterItems.map(item=><button type="button" key={item.id} onClick={()=>{setClusterIds([]);onSelect(item);}}><span className={`listing-symbol ${item.kind}`}>{item.kind==='cargo'?<Package size={21}/>:<Truck size={21}/>}</span><span><strong>{item.origin} → {item.destination}</strong><small>{item.title} · {item.kind==='truck'?item.free_weight:item.weight} t</small><b>{listingPriceLabel(item)}</b></span><ArrowUpRight size={16}/></button>)}</div></section>}
   {message&&<div className="map-warning" role="status"><MapPin size={16}/><span>{message}</span>{(!ready||routeFailed)&&<button type="button" className="text-button" onClick={()=>ready?retryRoute(n=>n+1):retryMap(n=>n+1)}>Qayta urinish</button>}<button aria-label="Xabarni yopish" onClick={()=>setMessage('')}>×</button></div>}
   <div className="map-legend"><span><i className="dot green"/>Mashina</span><span><i className="dot orange"/>Yuk</span><span className="route-legend">— Tanlangan yo'nalish</span></div>
  </div>;

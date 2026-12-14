@@ -118,14 +118,15 @@ test('changing a stop builds a road, preserves its bends and anchors markers',as
  const marker=renderedEntities.find(e=>e.options?.coordinates&&e.element);
  assert.equal(marker.element.className,'map-marker-anchor');assert.equal(marker.element.firstChild.style.transform,'translate(-50%, -50%)');
 });
-test('a pending route allows form progress while the final publish still requires geometry',async()=>{
- requestImpl=async()=>{throw new Error('must not publish before geometry is ready')};
+test('a pending route allows publishing with the server approximate fallback',async()=>{
+ requestImpl=async action=>action==='assets'?{items:[]}:{item:{id:'fallback-listing'}};
  roadImpl=async()=>new Promise(()=>{});
  localStorage.setItem('elogistika-draft-'+user.id,JSON.stringify({draft:{title:'API siz yo‘nalish',weight:'20',volume:'86',length:'13.6'},stops:[{label:'Toshkent',point:cities.Toshkent,note:'',confirmed:true},{label:'Samarqand',point:cities.Samarqand,note:'',confirmed:true}]}));
  await render(React.createElement(ListingForm,{user,demo:false,onCreated:()=>{}}));
  await submit();assert.ok(document.querySelector('.form-grid.three'));
  await submit();await settle();assert.ok(document.querySelector('.route-summary'));
- await submit();assert.equal(requestCalls.filter(call=>call.action==='listings').length,0);
+ await submit();assert.equal(requestCalls.filter(call=>call.action==='listings').length,1);
+ assert.equal(requestCalls.find(call=>call.action==='listings').body.route_geometry,undefined);
 });
 test('changing the modal close callback does not close and reopen its map container',async()=>{
  const before=modalOpens;
